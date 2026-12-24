@@ -23,6 +23,4 @@ const SHEET_URL = "https://script.google.com/macros/s/AKfycbzvba8q39yZ4U2-pV8zEk
 const API_URL = (location.protocol === "https:" && !/\.(workers|pages)\.dev$|\.github\.io$/.test(location.hostname))
   ? "/api/data" : SHEET_URL;
 
-/* (แนะนำ) รหัสลับกันคนอื่นเรียก API — ตั้งให้ตรงกับ TOKEN ใน Code.gs
-   เว้นว่างได้ถ้ายังไม่ต้องการ */
-const API_TOKEN = "mlcare2026key";
+/* ไม่มีรหัสลับในไฟล์นี้แล้ว — เซิร์ฟเวอร์ตรวจ Badge + PIN เอง แล้วออกบัตรผ่านให้ตอน login */

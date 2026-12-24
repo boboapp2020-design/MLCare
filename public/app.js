@@ -49,67 +49,79 @@
   function saveRecords(l) { localStorage.setItem(LS_RECORDS, JSON.stringify(l)); }
 
   /* ---------- API ---------- */
-  var TOKEN = (typeof API_TOKEN !== "undefined" && API_TOKEN) ? ("" + API_TOKEN) : "";
   /* ตัวคั่น (Vercel) เร็วแต่บางเครือข่ายตัดการเชื่อมต่อ ปล่อยไว้จะค้าง ~20 วิ
      → ถ้าเงียบเกินกำหนดหรือต่อไม่ติด ให้ไปทางตรง (Apps Script) แทน */
   var SHEET = (typeof SHEET_URL !== "undefined" && SHEET_URL) ? ("" + SHEET_URL).trim() : API;
   var HAS_PROXY = USE_API && SHEET !== API;
   var READ_WAIT = 3500, PING_WAIT = 3000;
   var freshUntil = 0;               // เพิ่งเขียนทางตรง ตัวคั่นยังไม่รู้ → ช่วงนี้ขอของสดจากชีต
-  function readUrl(base, action, params) {
-    var u = base + (base.indexOf("?") < 0 ? "?" : "&") + "action=" + encodeURIComponent(action);
-    if (params) for (var k in params) if (params.hasOwnProperty(k)) u += "&" + k + "=" + encodeURIComponent(params[k]);
-    if (TOKEN) u += "&token=" + encodeURIComponent(TOKEN);
-    return u;
+  /* ทุกคำขอเป็น POST และแนบบัตรผ่านใน body (ไม่ใส่ใน URL เดี๋ยวค้างในประวัติ/log) */
+  function callApi(base, action, payload) {
+    return fetch(base, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({ action: action, s: currentNurse ? currentNurse.s : undefined, payload: payload || {} })
+    }).then(function (r) { return r.json(); });
   }
-  function getJson(u) { return fetch(u, { method: "GET" }).then(function (r) { return r.json(); }); }
+  /* บัตรหมดอายุ/ถูกยกเลิก → พากลับหน้า login */
+  function guardSession(sent, res) {
+    if (res && res.auth) {
+      if (currentNurse && currentNurse.s === sent) { logout(); $("login-error").textContent = res.error || "กรุณาเข้าสู่ระบบใหม่"; }
+      throw new Error(res.error || "กรุณาเข้าสู่ระบบใหม่");
+    }
+    return res;
+  }
   function apiGet(action, params) {
-    if (!HAS_PROXY) return getJson(readUrl(API, action, params));
-    var viaParams = params;
-    if (Date.now() < freshUntil) { viaParams = { fresh: 1 }; for (var k in (params || {})) viaParams[k] = params[k]; }
-    return new Promise(function (resolve, reject) {
-      var failed = 0, direct = false;
-      function lose(e) { if (++failed === 2) reject(e); }
-      function goDirect() {
-        if (direct) return; direct = true;
-        getJson(readUrl(SHEET, action, params)).then(resolve, lose);
-      }
-      var timer = setTimeout(goDirect, READ_WAIT);
-      getJson(readUrl(API, action, viaParams)).then(function (res) { clearTimeout(timer); resolve(res); },
-        function (e) { clearTimeout(timer); goDirect(); lose(e); });
-    })
-      .then(function (res) { if (res && res.stale) staleSeen = true; return res; });
+    var sent = currentNurse && currentNurse.s;
+    if (!sent) return Promise.reject(new Error("กรุณาเข้าสู่ระบบ"));
+    var p;
+    if (!HAS_PROXY) p = callApi(API, action, params);
+    else {
+      var viaParams = {}; for (var k in (params || {})) viaParams[k] = params[k];
+      if (Date.now() < freshUntil) viaParams.fresh = 1;
+      p = new Promise(function (resolve, reject) {
+        var failed = 0, direct = false;
+        function lose(e) { if (++failed === 2) reject(e); }
+        function goDirect() {
+          if (direct) return; direct = true;
+          callApi(SHEET, action, params).then(resolve, lose);
+        }
+        var timer = setTimeout(goDirect, READ_WAIT);
+        callApi(API, action, viaParams).then(function (res) { clearTimeout(timer); resolve(res); },
+          function (e) { clearTimeout(timer); goDirect(); lose(e); });
+      });
+    }
+    return p.then(function (res) {
+      if (res && res.stale) staleSeen = true;
+      return guardSession(sent, res);
+    });
   }
   var staleSeen = false;            // ตัวคั่นตอบของเก่ามาก่อน และกำลังดึงของใหม่อยู่
   var RECHECK_MS = 7000;
   function apiPost(action, payload) {
-    var body = { action: action, payload: payload };
-    if (TOKEN) body.token = TOKEN;
-    function send(url) {
-      return fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify(body)
-      }).then(function (r) { return r.json(); });
-    }
-    if (!HAS_PROXY) return send(API);
+    var sent = currentNurse && currentNurse.s;
+    if (!sent && action !== "login") return Promise.reject(new Error("กรุณาเข้าสู่ระบบ"));
     /* เลือกทางให้จบก่อนส่ง แล้วส่งครั้งเดียว — ห้ามส่งซ้ำสองทาง เดี๋ยวบันทึกเบิ้ล */
-    return proxyReachable().then(function (ok) {
-      if (ok) return send(API);
-      freshUntil = Date.now() + 120000;
-      return send(SHEET);
+    var road = !HAS_PROXY ? Promise.resolve(API) : proxyReachable().then(function (ok) {
+      if (!ok && action !== "login") freshUntil = Date.now() + 120000;
+      return ok ? API : SHEET;
+    });
+    return road.then(function (base) { return callApi(base, action, payload); }).then(function (res) {
+      guardSession(sent, res);
+      if (res && res.s && action !== "login" && currentNurse) keepSession(res);   // บัญชีตัวเองเปลี่ยน ได้บัตรใบใหม่
+      return res;
     });
   }
   function proxyReachable() {
     return new Promise(function (resolve) {
       var t = setTimeout(function () { resolve(false); }, PING_WAIT);
-      getJson(readUrl(API, "ping")).then(function (r) { clearTimeout(t); resolve(!!(r && r.ok)); },
+      fetch(API + "?action=ping").then(function (r) { return r.json(); }).then(function (r) { clearTimeout(t); resolve(!!(r && r.ok)); },
         function () { clearTimeout(t); resolve(false); });
     });
   }
 
   /* ---------- data store (API หรือ localStorage) ---------- */
-  var LS_BOOT = "mlcare_boot";
+  var LS_BOOT = "mlcare_boot2";
   /* เรียงชื่อยาตามตัวอักษร: อังกฤษ A→Z ก่อน แล้วตามด้วยไทย ก→ฮ */
   function sortMeds(list) {
     return list.sort(function (a, b) {
@@ -119,8 +131,7 @@
     });
   }
   function applyBoot(res) {
-    if (res.users && res.users.length)         DB.nurses = res.users;
-    if (res.employees && res.employees.length) DB.employees = res.employees;
+    if (res.employees && res.employees.length) { DB.employees = res.employees; deptsFilled = false; }
     if (res.medicines && res.medicines.length) DB.medicines = sortMeds(attachSymptoms(res.medicines).filter(function (m) { return !/ไม่จ่าย|ไม่ได้จ่าย/.test(m.name); }));
     if (res.symptoms && res.symptoms.length)   DB.symptoms = res.symptoms;
   }
@@ -131,8 +142,10 @@
   }
   function bootstrapData() {
     if (!USE_API) return Promise.resolve();
+    var who = currentNurse;
     return apiGet("bootstrap").then(function (res) {
       if (!res || !res.ok) throw new Error((res && res.error) || "bootstrap failed");
+      if (!currentNurse || !who || currentNurse.badge !== who.badge) return;   // ออกจากระบบไประหว่างรอ
       applyBoot(res);
       try { localStorage.setItem(LS_BOOT, JSON.stringify({ t: Date.now(), data: res })); } catch (e) {}
     });
@@ -164,15 +177,17 @@
     var n = loadQueue().length;
     if (n > 0) { el.textContent = "⏳ รอส่ง " + n; show(el); } else hide(el);
   }
+  var syncing = false;
   function syncQueue() {
-    if (!USE_API) return;
+    if (!USE_API || syncing || !currentNurse) return;      // ยังไม่ login = เก็บไว้ก่อน
     var q = loadQueue(); if (!q.length) return;
-    var rec = q[0];
+    var rec = q[0]; syncing = true;
     apiPost("addRecord", rec).then(function (res) {
-      var qq = loadQueue();
-      if (res && res.ok) { qq.shift(); saveQueue(qq); updateQueueBadge(); toast("ซิงค์บันทึก " + rec.code + " แล้ว"); syncQueue(); }
-      else { qq.shift(); saveQueue(qq); updateQueueBadge(); toast("ข้ามรายการซิงค์ไม่ได้: " + ((res && res.error) || "")); syncQueue(); }
-    }, function () { /* ยังออฟไลน์ — เก็บไว้ก่อน */ });
+      syncing = false;
+      var qq = loadQueue(); qq.shift(); saveQueue(qq); updateQueueBadge();
+      toast(res && res.ok ? "ซิงค์บันทึก " + rec.code + " แล้ว" : "ข้ามรายการซิงค์ไม่ได้: " + ((res && res.error) || ""));
+      syncQueue();
+    }, function () { syncing = false; /* ยังออฟไลน์ — เก็บไว้ก่อน */ });
   }
   function storeListRecords() {
     if (USE_API) return apiGet("records").then(function (res) {
@@ -392,8 +407,7 @@
     if (n1 === cur) { $("pinchg-err").textContent = "PIN ใหม่ต้องต่างจากเดิม"; return; }
     var btn = $("pinchg-ok"); btn.disabled = true; $("pinchg-err").textContent = "กำลังบันทึก…";
     storeChangePin(cur, n1).then(function () {
-      currentNurse.pin = n1;
-      localStorage.setItem(LS_SESSION, JSON.stringify(currentNurse));
+      if (!USE_API) currentNurse.pin = n1;
       btn.disabled = false; hide($("pinchg-modal")); toast("เปลี่ยน PIN เรียบร้อยแล้ว");
     }).catch(function (e) { btn.disabled = false; $("pinchg-err").textContent = e.message || "เปลี่ยน PIN ไม่สำเร็จ"; });
   }
@@ -409,7 +423,7 @@
 
   /* ---------- LOGIN ---------- */
   function norm(s) { return ("" + (s || "")).trim().toLowerCase().replace(/\s+/g, " "); }
-  /* เข้าระบบด้วย Badge + Pin */
+  /* เข้าระบบด้วย Badge + Pin — เฉพาะโหมดออฟไลน์ (ไม่ได้ตั้ง API_URL) ปกติเซิร์ฟเวอร์เป็นคนตรวจ */
   function findNurse(badge, pin) {
     var b = norm(badge), p = norm(pin);
     for (var i = 0; i < DB.nurses.length; i++) {
@@ -422,10 +436,28 @@
     e.preventDefault();
     var badge = $("login-name").value, pin = $("login-badge").value;
     if (!badge.trim() || !pin.trim()) { $("login-error").textContent = "กรุณากรอก Badge ID และ Pin"; return; }
-    var nurse = findNurse(badge, pin);
-    if (!nurse) { $("login-error").textContent = "Badge ID หรือ Pin ไม่ถูกต้อง"; return; }
-    $("login-error").textContent = "";
-    startSession(nurse);
+    if (!USE_API) {
+      var nurse = findNurse(badge, pin);
+      if (!nurse) { $("login-error").textContent = "Badge ID หรือ Pin ไม่ถูกต้อง"; return; }
+      $("login-error").textContent = ""; startSession(nurse); return;
+    }
+    var btn = $("login-form").querySelector("button[type=submit]");
+    if (btn.disabled) return;
+    btn.disabled = true; $("login-error").textContent = "กำลังตรวจสอบ…";
+    apiPost("login", { badge: badge.trim(), pin: pin.trim() }).then(function (res) {
+      btn.disabled = false;
+      if (!res || !res.ok || !res.s) { $("login-error").textContent = (res && res.error) || "เข้าสู่ระบบไม่สำเร็จ"; return; }
+      $("login-error").textContent = ""; $("login-badge").value = "";
+      startSession({ name: res.user.name, badge: res.user.badge, role: res.user.role, code: res.user.code, s: res.s });
+      loadData();
+    }, function () { btn.disabled = false; $("login-error").textContent = "ต่อเน็ตไม่ได้ กรุณาลองใหม่"; });
+  }
+  /* อัปเดตบัตร/ข้อมูลตัวเองหลังแก้บัญชี */
+  function keepSession(res) {
+    var u = res.user || currentNurse;
+    currentNurse = { name: u.name, badge: u.badge, role: u.role, code: u.code, s: res.s };
+    localStorage.setItem(LS_SESSION, JSON.stringify(currentNurse));
+    $("who-name").textContent = currentNurse.name; $("nurse-locked").value = currentNurse.name;
   }
   function startSession(nurse) {
     currentNurse = nurse;
@@ -462,9 +494,12 @@
   }
   function logout() {
     localStorage.removeItem(LS_SESSION); currentNurse = null;
-    try { localStorage.removeItem(LS_ADMIN); localStorage.removeItem(LS_VISITORS); } catch (e) {}
+    try { localStorage.removeItem(LS_ADMIN); localStorage.removeItem(LS_VISITORS); localStorage.removeItem(LS_BOOT); } catch (e) {}
     visitors = { emp: [], con: [] };   // ประวัติการรักษา ไม่ทิ้งค้างในเครื่องที่ใช้ร่วมกัน
-    adminData.loaded = false; empHistCache = {};
+    adminData = { records: [], stock: [], movements: [], loaded: false }; empHistCache = {};
+    if (USE_API) { DB.employees = []; DB.nurses = []; deptsFilled = false; }
+    var open = document.querySelectorAll(".modal-overlay:not(.hidden):not(#code-modal)");
+    for (var i = 0; i < open.length; i++) hide(open[i]);
     $("login-form").reset(); $("login-error").textContent = "";
     hide($("view-app")); show($("view-login"));
   }
@@ -558,6 +593,7 @@
   function selectEmployee() {
     var q = $("emp-search").value.trim(), err = $("emp-error");
     if (!q) { err.textContent = "กรุณากรอกรหัสพนักงาน"; return; }
+    if (!DB.employees.length) { err.textContent = "กำลังโหลดรายชื่อพนักงาน รอสักครู่แล้วลองใหม่"; return; }
     var emp = findEmpById(q);
     if (!emp) {
       err.textContent = "❌ ไม่พบพนักงานรหัส “" + q + "” กรุณาตรวจสอบรหัสให้ถูกต้อง";
@@ -1573,8 +1609,7 @@
       var admin = /admin/i.test(u.role);
       return "<tr><td>" + esc(u.name) + (isMe ? " <span class='role-tag role-me'>คุณ</span>" : "") + "</td>" +
         "<td>" + esc(u.badge) + "</td>" +
-        "<td><span class='pin-mask'>••••</span><span class='pin-real hidden'>" + esc(u.pin) + "</span> " +
-        "<button class='pin-eye' type='button' title='ดู/ซ่อน PIN' aria-label='ดู/ซ่อน PIN'>👁</button></td>" +
+        "<td><span class='pin-mask' title='ดู PIN เดิมไม่ได้ — ตั้งใหม่ได้ที่ปุ่มแก้ไข'>••••</span></td>" +
         "<td><span class='role-tag " + (admin ? "role-admin" : "role-nurse") + "'>" + esc(roleLabel(u.role)) + "</span></td>" +
         "<td class='row-actions'><button class='btn-edit-row u-edit' data-badge='" + esc(u.badge) + "' title='แก้ไข' aria-label='แก้ไขบัญชี " + esc(u.name) + "'>✎</button>" +
         (isMe ? "" : "<button class='btn-del-row u-del' data-badge='" + esc(u.badge) + "' title='ลบ' aria-label='ลบบัญชี " + esc(u.name) + "'>🗑</button>") + "</td></tr>";
@@ -1583,8 +1618,9 @@
   function reloadUsers() {
     if (!USE_API) { renderUsers(); return Promise.resolve(); }
     $("users-body").innerHTML = "<tr><td colspan='5' class='empty'>กำลังโหลดจากฐานข้อมูล…</td></tr>";
-    return apiGet("bootstrap").then(function (res) {
-      if (res && res.users && res.users.length) DB.nurses = res.users;
+    return apiGet("users").then(function (res) {
+      if (!res || !res.ok) throw new Error((res && res.error) || "โหลดไม่สำเร็จ");
+      DB.nurses = res.users;
       renderUsers();
     }).catch(function (e) {
       $("users-body").innerHTML = "<tr><td colspan='5' class='empty'>โหลดไม่สำเร็จ: " + esc(e.message) + "</td></tr>";
@@ -1613,14 +1649,13 @@
   function saveUser() {
     var name = $("u-name").value.trim(), badge = $("u-badge").value.trim(), pin = $("u-pin").value.trim(), role = $("u-role").value;
     if (!name || !badge) { $("u-err").textContent = "กรุณากรอกชื่อ และ Badge ID"; return; }
-    var adminPin = currentNurse ? currentNurse.pin : "";
     var btn = $("u-save"); btn.disabled = true; $("u-err").textContent = "กำลังบันทึก…";
     var p;
     if (editingUserBadge) {
-      p = apiUser("updateUser", { badge: editingUserBadge, name: name, newBadge: badge, pin: pin, role: role, adminPin: adminPin });
+      p = apiUser("updateUser", { badge: editingUserBadge, name: name, newBadge: badge, pin: pin, role: role });
     } else {
       if (!/^\d{4,}$/.test(pin)) { btn.disabled = false; $("u-err").textContent = "PIN ต้องเป็นตัวเลขอย่างน้อย 4 หลัก"; return; }
-      p = apiUser("addUser", { name: name, badge: badge, pin: pin, role: role, adminPin: adminPin });
+      p = apiUser("addUser", { name: name, badge: badge, pin: pin, role: role });
     }
     p.then(function () { btn.disabled = false; hide($("user-modal")); toast(editingUserBadge ? "แก้ไขบัญชีแล้ว" : "เพิ่มบัญชีแล้ว"); reloadUsers(); })
       .catch(function (e) { btn.disabled = false; $("u-err").textContent = e.message || "บันทึกไม่สำเร็จ"; });
@@ -1629,7 +1664,7 @@
     if (currentNurse && badge === currentNurse.badge) { toast("ลบบัญชีของตัวเองไม่ได้"); return; }
     var u = null; DB.nurses.forEach(function (x) { if (x.badge === badge) u = x; });
     if (!window.confirm("ยืนยันลบบัญชี “" + (u ? u.name : badge) + "” ?")) return;
-    apiUser("deleteUser", { badge: badge, adminPin: currentNurse ? currentNurse.pin : "" })
+    apiUser("deleteUser", { badge: badge })
       .then(function () { toast("ลบบัญชีแล้ว"); reloadUsers(); })
       .catch(function (e) { toast("ลบไม่สำเร็จ: " + e.message); });
   }
@@ -1756,8 +1791,6 @@
     $("u-save").addEventListener("click", saveUser);
     $("user-modal").addEventListener("click", function (e) { if (e.target === $("user-modal")) hide($("user-modal")); });
     $("users-body").addEventListener("click", function (e) {
-      var eye = e.target.closest(".pin-eye");
-      if (eye) { var td = eye.parentNode; td.querySelector(".pin-mask").classList.toggle("hidden"); td.querySelector(".pin-real").classList.toggle("hidden"); return; }
       var ed = e.target.closest(".u-edit"); if (ed) { openUserModal("edit", ed.getAttribute("data-badge")); return; }
       var dl = e.target.closest(".u-del"); if (dl) askDeleteUser(dl.getAttribute("data-badge"));
     });
@@ -1821,7 +1854,7 @@
 
     setupA11y();
     ["click", "keydown", "mousemove", "touchstart"].forEach(function (ev) { document.addEventListener(ev, resetIdle, true); });
-    loadBootCache();   // แสดงข้อมูลจาก cache ทันที แล้วค่อยอัปเดตสดเบื้องหลัง
+    try { localStorage.removeItem("mlcare_boot"); } catch (e) {}   // ของรุ่นเก่า มี PIN ติดอยู่
     setConnBadge();
     tickClock(); setInterval(tickClock, 1000);
     updateQueueBadge();
@@ -1832,16 +1865,22 @@
     // คืน session ทันที (ไม่ต้องรอโหลดฐานข้อมูล) — กันเด้งออกหน้า login ตอนรีเฟรช
     var saved = null;
     try { saved = JSON.parse(localStorage.getItem(LS_SESSION)); } catch (e) {}
-    if (saved && saved.code) startSession(saved);
-
-    // โหลดฐานข้อมูลจริงเบื้องหลัง แล้วอัปเดต dropdown/ข้อมูลให้เป็นตัวล่าสุด
-    if (USE_API) toast("กำลังเชื่อมฐานข้อมูล…");
+    if (USE_API && saved && !saved.s) { localStorage.removeItem(LS_SESSION); saved = null; }   // session รุ่นเก่า ต้อง login ใหม่
+    if (saved && saved.code) {
+      if (USE_API) loadBootCache();   // แสดงข้อมูลจาก cache ทันที แล้วค่อยอัปเดตสดเบื้องหลัง
+      startSession(saved); loadData();
+    }
+  }
+  /* โหลดฐานข้อมูลจริงเบื้องหลัง แล้วอัปเดต dropdown/ข้อมูลให้เป็นตัวล่าสุด (เรียกหลัง login) */
+  function loadData() {
+    populateSymptoms();
     bootstrapData().catch(function (e) {
-      if (USE_API) toast("เชื่อมฐานข้อมูลไม่สำเร็จ ใช้ข้อมูลออฟไลน์ชั่วคราว: " + e.message);
+      if (USE_API && currentNurse) toast("เชื่อมฐานข้อมูลไม่สำเร็จ ใช้ข้อมูลออฟไลน์ชั่วคราว: " + e.message);
     }).then(function () {
+      if (!currentNurse) return;
       populateSymptoms();
       // ถ้าเป็นพยาบาลและยังไม่ได้กรอกอะไร → สร้างฟอร์มใหม่ด้วยข้อมูลสด
-      if (currentNurse && !isAdminRole(currentNurse.role) && !currentEmp && !$("symptom").value) resetForm();
+      if (!isAdminRole(currentNurse.role) && !currentEmp && !$("symptom").value) resetForm();
       syncQueue();   // ส่งคิวออฟไลน์ที่ค้างอยู่
     });
   }
