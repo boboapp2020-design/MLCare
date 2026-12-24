@@ -1122,12 +1122,11 @@
       if (!items.length) return '<h2>' + title + '</h2><div class="muted">— ไม่มีข้อมูล —</div>';
       return '<h2>' + title + '</h2><table>' + items.map(function (i, k) { return '<tr><td>' + (k + 1) + '. ' + esc(i.label) + '</td><td style="text-align:right" class="tot">' + i.value + '</td></tr>'; }).join('') + '</table>';
     }
-    var uniq = {}; recs.forEach(function (r) { if (r.empId) uniq[r.empId] = 1; });
     var medCount = {}; recs.forEach(function (r) { recMeds(r).forEach(function (m) { if (m.name && !/ไม่จ่าย/.test(m.name)) medCount[m.name] = (medCount[m.name] || 0) + 1; }); });
     var html = '<h1>รายงานการให้บริการห้องพยาบาล</h1><div class="muted">ประจำเดือน ' + monthName + ' • พิมพ์เมื่อ ' + fmtDate(now.toISOString()) + '</div>' +
       '<h2>สรุป</h2><table>' +
       '<tr><td>จำนวนการให้บริการ</td><td style="text-align:right" class="tot">' + recs.length + ' ครั้ง</td></tr>' +
-      '<tr><td>พนักงานที่ใช้บริการ</td><td style="text-align:right" class="tot">' + Object.keys(uniq).length + ' คน</td></tr>' +
+      '<tr><td>จำนวนคนที่ใช้บริการ (พนักงานและผู้รับเหมา)</td><td style="text-align:right" class="tot">' + countUniq(recs) + ' คน</td></tr>' +
       '</table>' +
       tbl("อาการที่พบบ่อย (Top 10)", toItems(grpCount(recs, function (r) { return (r.symptom || "").split(":")[0].trim(); })).slice(0, 10)) +
       tbl("ยาที่จ่ายบ่อย (Top 10)", toItems(medCount).slice(0, 10)) +
@@ -1261,6 +1260,11 @@
   function symptomKey(r) { return (r.symptom || "").split(":")[0].trim(); }
   function recPerson(r) { return personKey({ id: r.empId || r.empName || "?", firstName: r.empName, department: r.department }); }
   function isDispensed(m) { return !!m.name && !/ไม่จ่าย|ไม่ได้จ่าย/.test(m.name); }
+  function personItems(recs) {        // จัดอันดับรายคน: ชื่อซ้ำกันแต่คนละคนไม่รวมกัน
+    var m = {};
+    recs.forEach(function (r) { var k = recPerson(r); (m[k] = m[k] || { label: (r.empName || r.empId || "(ไม่ระบุ)").trim(), value: 0 }).value++; });
+    return Object.keys(m).map(function (k) { return m[k]; }).sort(function (a, b) { return b.value - a.value; });
+  }
   function countUniq(recs) { var u = {}; recs.forEach(function (r) { u[recPerson(r)] = 1; }); return Object.keys(u).length; }
 
   /* ช่วงที่เลือก + ช่วงก่อนหน้าที่ยาวเท่ากัน (ตัดที่เวลาเดียวกัน วันนี้ที่ยังไม่จบวันจึงเทียบกันได้) */
@@ -1609,7 +1613,6 @@
     });
     var periodTotal = daily.reduce(function (a, x) { return a + x.value; }, 0);
     var busiest = daily.reduce(function (m, x) { return x.value > m.value ? x : m; }, { value: -1, label: "-" });
-    var uniq = {}; recs.forEach(function (r) { if (r.empId) uniq[r.empId] = 1; });
     var sympItems = toItems(grpCount(recs, function (r) { return r.symptom; }));
     var topSymp = sympItems.length ? sympItems[0].label : "-";
 
@@ -1618,7 +1621,7 @@
       { ic: ic("clip"), c: "teal", value: periodTotal, label: "บริการในช่วงนี้", unit: "ครั้ง" },
       { ic: ic("trend"), c: "blue", value: (periodTotal / period).toFixed(1), label: "เฉลี่ยต่อวัน", unit: "ครั้ง/วัน" },
       { ic: ic("chart"), c: "amber", value: busiest.value < 0 ? 0 : busiest.value, label: "วันที่มากสุด (" + busiest.label + ")", unit: "ครั้ง" },
-      { ic: ic("users"), c: "purple", value: Object.keys(uniq).length, label: "พนักงานทั้งหมด", unit: "คน" },
+      { ic: ic("users"), c: "purple", value: countUniq(recs), label: "ผู้ใช้บริการทั้งหมด", unit: "คน" },
       { ic: ic("thermo"), c: "green", value: topSymp, label: "อาการอันดับ 1", unit: "" }
     ];
     $("an-kpi").innerHTML = kpis.map(function (k) {
@@ -1629,7 +1632,7 @@
     $("an-trend").innerHTML = svgLine(daily);
     $("an-gender").innerHTML = rankBars(toItems(grpCount(recs, function (r) { return r.gender; })), 5);
     $("an-symptom").innerHTML = rankBars(sympItems, 8);
-    $("an-emp").innerHTML = rankBars(toItems(grpCount(recs, function (r) { return (r.empName || r.empId || "").trim(); })), 8);
+    $("an-emp").innerHTML = rankBars(personItems(recs), 8);
     var medCount = {}; recs.forEach(function (r) { recMeds(r).forEach(function (m) { if (m.name && !/ไม่จ่าย/.test(m.name)) medCount[m.name] = (medCount[m.name] || 0) + 1; }); });
     $("an-meds").innerHTML = rankBars(toItems(medCount), 8);
     // ช่วงอายุที่มาใช้บริการ (เรียงตามช่วง ไม่เรียงตามจำนวน)
