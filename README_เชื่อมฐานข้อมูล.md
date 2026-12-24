@@ -37,10 +37,11 @@ const API_URL = "https://script.google.com/macros/s/XXXXXXXX/exec";
 
 ---
 
-## (แนะนำ) ใส่รหัสลับกันคนอื่นเรียก API
-เพราะ URL แบบ "Anyone" ใครมีลิงก์ก็อ่านข้อมูลได้ ควรตั้ง token:
-1. ใน **`Code.gs`** แก้ `var TOKEN = '';` → ใส่รหัสของคุณ เช่น `var TOKEN = 'mlcare-2024';` แล้ว **Deploy ใหม่** (Manage deployments → Edit → Version: New version)
-2. ใน **`config.js`** ใส่ให้ตรงกัน: `const API_TOKEN = "mlcare-2024";`
+## ความปลอดภัย
+- เซิร์ฟเวอร์ (Apps Script) เป็นคนตรวจ Badge + PIN แล้วออกบัตรผ่านอายุ 12 ชั่วโมง ทุกคำขอต้องแนบบัตร
+- ไม่มีรหัสลับในโค้ดหน้าเว็บ และ PIN ไม่ถูกส่งออกจากชีต — ลืม PIN ให้แอดมินตั้งใหม่
+- ใส่ PIN ผิด 5 ครั้ง พัก 5 นาที
+- สั่งให้ทุกคน login ใหม่: Run ฟังก์ชัน `signOutEveryone` ในหน้า Apps Script
 
 ---
 
@@ -50,7 +51,7 @@ const API_URL = "https://script.google.com/macros/s/XXXXXXXX/exec";
   (ยาที่เพิ่มใหม่ในชีตแต่ยังไม่ได้แมป จะไม่ขึ้นเตือน)
 
 ## การเข้าสู่ระบบ
-ใช้ได้หลายแบบ: **Badge + Pin** (เช่น `N001` / `1234`), หรือ **ชื่อ + Badge**
+ใช้ **Badge + Pin** จากแท็บ User ในชีต
 
 ## หมายเหตุ
 - ถ้าเปิดไฟล์แบบ `file://` แล้วเรียก API ไม่ได้ (บางเบราว์เซอร์บล็อก) ให้เอาไฟล์ไปวางบนโฮสต์ static เช่น GitHub Pages / เว็บภายในองค์กร แล้วเปิดผ่าน http(s)

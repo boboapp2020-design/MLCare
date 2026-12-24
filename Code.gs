@@ -18,25 +18,143 @@
 
 var SS = SpreadsheetApp.getActive();
 
-/* (แนะนำ) ตั้งรหัสลับให้ตรงกับ API_TOKEN ใน config.js เพื่อกันคนอื่นเรียก API
-   เว้นว่าง '' = ไม่ตรวจ token */
-var TOKEN = 'mlcare2026key';
+/* รหัสของหน้าเว็บรุ่นเก่า (ก่อนมีระบบบัตรผ่าน) — ใช้ได้เฉพาะช่วงเปลี่ยนรุ่น
+   ปิดเองถาวรทันทีที่มีคน login ด้วยหน้าเว็บรุ่นใหม่สำเร็จครั้งแรก */
+var LEGACY_TOKEN = 'mlcare2026key';
 
 var RECORDS_SHEET = 'บันทึก';
 var RECORD_HEADERS = ['โค้ด','วันที่-เวลา','รหัสพยาบาล','ชื่อพยาบาล','รหัสพนักงาน',
   'ชื่อ-สกุล','เพศ','อายุ','ตำแหน่ง','ด้าน','ฝ่าย','แผนก','กลุ่ม',
   'อาการ','ยาที่เบิก','หมายเหตุ','สถานะ'];
 
+/* ============================================================
+   บัตรผ่าน (session)
+   - login ตรวจ Badge + PIN ที่นี่ที่เดียว แล้วออกบัตรที่เซ็นด้วยกุญแจลับ
+     กุญแจสุ่มเองครั้งแรก เก็บใน Script Properties ไม่อยู่ในโค้ด
+   - ทุกคำขอต้องแนบบัตร (ยกเว้น ping / login)
+   - เปลี่ยน PIN / เปลี่ยนสิทธิ์ / ลบบัญชี = บัตรเก่าใช้ไม่ได้
+   ============================================================ */
+var SESSION_HOURS = 12;
+var MAX_FAILS = 5, FAIL_LOCK_SEC = 300;    // ใส่ PIN ผิดครบ 5 ครั้ง พัก 5 นาที
+var AUTH_CACHE_KEY = 'auth_v1';
+var CUR = null;                            // ผู้ใช้ของคำขอนี้ { badge, name, role, code, admin }
+
+/* พยาบาลทำได้เท่านี้ — นอกเหนือจากนี้ต้องเป็นผู้ดูแลระบบ */
+var NURSE_ACTIONS = { whoami: 1, bootstrap: 1, records: 1, history: 1, stock: 1, addRecord: 1, changePin: 1 };
+
+function sessionSecret() {
+  var props = PropertiesService.getScriptProperties(), k = props.getProperty('SESSION_SECRET');
+  if (k) return k;
+  var lock = LockService.getScriptLock(); lock.waitLock(15000);
+  try {
+    k = props.getProperty('SESSION_SECRET');
+    if (!k) { k = Utilities.getUuid() + Utilities.getUuid(); props.setProperty('SESSION_SECRET', k); }
+    return k;
+  } finally { lock.releaseLock(); }
+}
+function hmac(text) {
+  return Utilities.base64EncodeWebSafe(
+    Utilities.computeHmacSha256Signature(text, sessionSecret(), Utilities.Charset.UTF_8)).replace(/=+$/, '');
+}
+function normId(v) { return S(v).toLowerCase().replace(/\s+/g, ' '); }
+function pinPrint(u) { return hmac('pin|' + u.badge + '|' + u.pin + '|' + u.role).slice(0, 16); }
+function publicUser(u) { return { name: u.name, badge: u.badge, role: u.role, code: u.code }; }
+
+/* รายชื่อบัญชีสำหรับตรวจบัตร (ไม่มี PIN — มีแค่ลายนิ้วมือ) แคช 5 นาที */
+function authUsers() {
+  var cache = CacheService.getScriptCache(), c = cache.get(AUTH_CACHE_KEY);
+  if (c) { try { return JSON.parse(c); } catch (e) {} }
+  var list = parseUsers().map(function (u) { var p = publicUser(u); p.f = pinPrint(u); return p; });
+  try { cache.put(AUTH_CACHE_KEY, JSON.stringify(list), 300); } catch (e) {}
+  return list;
+}
+function issueSession(u) {
+  var body = Utilities.base64EncodeWebSafe(
+    JSON.stringify({ b: u.badge, f: pinPrint(u), e: Date.now() + SESSION_HOURS * 3600000 }), Utilities.Charset.UTF_8).replace(/=+$/, '');
+  return body + '.' + hmac('session|' + body);
+}
+/* คืนผู้ใช้ถ้าบัตรถูกต้อง ไม่งั้น null */
+function readSession(s) {
+  var parts = String(s || '').split('.');
+  if (parts.length !== 2 || hmac('session|' + parts[0]) !== parts[1]) return null;
+  var d;
+  try {
+    var b64 = parts[0]; while (b64.length % 4) b64 += '=';
+    d = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(b64)).getDataAsString('UTF-8'));
+  } catch (e) { return null; }
+  if (!(d.e > Date.now())) return null;
+  var list = authUsers();
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].badge === d.b && list[i].f === d.f) {
+      var u = publicUser(list[i]); u.admin = /admin/i.test(u.role); u.exp = d.e; return u;
+    }
+  }
+  return null;
+}
+function login(p) {
+  var badge = normId(p.badge), pin = normId(p.pin);
+  if (!badge || !pin) return { ok: false, error: 'กรุณากรอก Badge ID และ Pin' };
+  var wait = tooManyFails(badge); if (wait) return wait;
+  var users = parseUsers();
+  for (var i = 0; i < users.length; i++) {
+    var u = users[i];
+    if (u.pin && normId(u.badge) === badge && normId(u.pin) === pin) {
+      clearFails(badge);
+      var s = issueSession(u);
+      closeLegacy();
+      return { ok: true, s: s, user: publicUser(u), exp: Date.now() + SESSION_HOURS * 3600000 };
+    }
+  }
+  addFail(badge);
+  return { ok: false, error: 'Badge ID หรือ Pin ไม่ถูกต้อง' };
+}
+function failKey(badge) { return 'fail_' + hmac('fail|' + badge).slice(0, 24); }
+function tooManyFails(badge) {
+  var n = Number(CacheService.getScriptCache().get(failKey(normId(badge)))) || 0;
+  return n >= MAX_FAILS ? { ok: false, error: 'ใส่ PIN ผิดหลายครั้ง กรุณารอ 5 นาทีแล้วลองใหม่' } : null;
+}
+function addFail(badge) {
+  var c = CacheService.getScriptCache(), k = failKey(normId(badge));
+  c.put(k, String((Number(c.get(k)) || 0) + 1), FAIL_LOCK_SEC);
+}
+function clearFails(badge) { CacheService.getScriptCache().remove(failKey(normId(badge))); }
+
+/* ---- ช่วงเปลี่ยนรุ่น ---- */
+function legacyOpen() { return PropertiesService.getScriptProperties().getProperty('LEGACY_CLOSED') !== '1'; }
+function closeLegacy() { if (legacyOpen()) PropertiesService.getScriptProperties().setProperty('LEGACY_CLOSED', '1'); }
+/* ฉุกเฉินเท่านั้น: กด Run ฟังก์ชันนี้ในหน้า Apps Script ถ้าต้องถอยกลับไปใช้หน้าเว็บรุ่นเก่า */
+function reopenLegacy() { PropertiesService.getScriptProperties().deleteProperty('LEGACY_CLOSED'); }
+/* ฉุกเฉินเท่านั้น: ให้ทุกคนต้อง login ใหม่ทันที */
+function signOutEveryone() { PropertiesService.getScriptProperties().deleteProperty('SESSION_SECRET'); CacheService.getScriptCache().remove(AUTH_CACHE_KEY); }
+
+function needLogin() { return json({ ok: false, auth: true, error: 'กรุณาเข้าสู่ระบบใหม่' }); }
+
 /* ---------- Router ---------- */
+/* GET เหลือไว้ให้ ping กับหน้าเว็บรุ่นเก่าเท่านั้น — รุ่นใหม่ใช้ POST ทั้งหมด บัตรจะได้ไม่ค้างใน URL */
 function doGet(e) {
-  var action = (e && e.parameter && e.parameter.action) || 'bootstrap';
-  if (TOKEN && (!e || !e.parameter || e.parameter.token !== TOKEN)) return json({ ok: false, error: 'unauthorized' });
+  var q = (e && e.parameter) || {}, action = q.action || 'bootstrap';
+  if (action === 'ping') return json({ ok: true, auth: 1, legacy: legacyOpen(), time: new Date().toISOString() });
+  if (q.token !== LEGACY_TOKEN || !legacyOpen()) return needLogin();
   if (action === 'records') return json({ ok: true, records: recordsCached() });
-  if (action === 'history') return json({ ok: true, records: historyCached(e.parameter.empId) });
+  if (action === 'history') return json({ ok: true, records: historyCached(q.empId) });
   if (action === 'stock')   return json({ ok: true, stock: stockCached() });
   if (action === 'movements') return json({ ok: true, movements: movementsCached() });
-  if (action === 'ping')    return json({ ok: true, time: new Date().toISOString() });
-  return json(bootstrapCached(e && e.parameter && e.parameter.fresh));
+  return json(bootstrapCached(q.fresh));
+}
+
+/* คำสั่งอ่านของรุ่นใหม่ (คืน null ถ้าไม่ใช่คำสั่งอ่าน) */
+function readAction(a, p) {
+  if (a === 'whoami')    return { ok: true, user: publicUser(CUR), admin: CUR.admin, exp: CUR.exp };
+  if (a === 'records')   return { ok: true, records: recordsCached(p.fresh) };
+  if (a === 'history')   return { ok: true, records: historyCached(p.empId) };
+  if (a === 'stock')     return { ok: true, stock: stockCached(p.fresh) };
+  if (a === 'movements') return { ok: true, movements: movementsCached(p.fresh) };
+  if (a === 'users')     return { ok: true, users: parseUsers().map(publicUser) };   // ไม่ส่ง PIN ออกไปเด็ดขาด
+  if (a === 'bootstrap') {
+    var b = bootstrapCached(p.fresh);
+    return { ok: true, employees: b.employees, medicines: b.medicines, symptoms: b.symptoms };
+  }
+  return null;
 }
 
 /* การเขียนแต่ละแบบกระทบ cache ตัวไหนบ้าง — ล้างเฉพาะที่จำเป็น
@@ -60,8 +178,17 @@ function cacheImpact(action) {
 function doPost(e) {
   try {
     var body = JSON.parse(e.postData.contents || '{}');
-    if (TOKEN && body.token !== TOKEN) return json({ ok: false, error: 'unauthorized' });
     var a = body.action, p = body.payload || {}, res;
+    if (a === 'login') return json(login(p));
+    if (body.s) {
+      CUR = readSession(body.s);
+      if (!CUR) return needLogin();
+      if (!CUR.admin && !NURSE_ACTIONS.hasOwnProperty(a)) return json({ ok: false, error: 'ต้องเป็นผู้ดูแลระบบ' });
+      if (a === 'changePin') p.badge = CUR.badge;      // เปลี่ยนได้เฉพาะของตัวเอง
+      res = readAction(a, p);
+      if (res) return json(res);
+    } else if (body.token !== LEGACY_TOKEN || !legacyOpen()) return needLogin();
+
     if (a === 'addRecord')           res = addRecord(p);
     else if (a === 'addStock')       res = addStock(p);
     else if (a === 'adjustStock')    res = adjustStock(p);
@@ -77,6 +204,12 @@ function doPost(e) {
     else if (a === 'updateUser')     res = updateUser(p);
     else if (a === 'deleteUser')     res = deleteUser(p);
     else return json({ ok: false, error: 'unknown action: ' + a });
+
+    // บัญชีตัวเองเปลี่ยน → บัตรเดิมหมดสภาพ ออกใบใหม่ให้เลยจะได้ไม่เด้งออก
+    if (CUR && res && res.ok && (a === 'changePin' || (a === 'updateUser' && S(p.badge) === CUR.badge))) {
+      var me = S((a === 'updateUser' && p.newBadge) || CUR.badge);
+      parseUsers().forEach(function (u) { if (u.badge === me) { res.s = issueSession(u); res.user = publicUser(u); } });
+    }
 
     // สำเร็จแล้วค่อยล้าง cache — ถ้าล้มเหลวข้อมูลไม่เปลี่ยน cache ยังถูกต้อง
     var impact = cacheImpact(a);
@@ -134,7 +267,7 @@ function bootstrapCached(force) {
   } catch (err) { /* ใหญ่เกิน/พลาด = ไม่ cache ก็ได้ */ }
   return data;
 }
-function clearBootCache() { try { CacheService.getScriptCache().remove(BOOT_CACHE_KEY); } catch (e) {} }
+function clearBootCache() { try { CacheService.getScriptCache().removeAll([BOOT_CACHE_KEY, AUTH_CACHE_KEY]); } catch (e) {} }
 
 /* ---- cache ข้อมูลที่เปลี่ยนบ่อย (บันทึก/สต๊อก/เคลื่อนไหว) ----
    เดิมทุก request อ่านทั้งชีตใหม่ ทำให้ยิ่งมีข้อมูลมากยิ่งช้า
@@ -162,8 +295,8 @@ function clearDataCache() {
 }
 
 /* บันทึกทั้งหมด (แคช) — history กรองจากชุดเดียวกันนี้ ไม่ต้องอ่านชีตซ้ำ */
-function recordsCached() {
-  var c = cacheGetGz(REC_CACHE_KEY);
+function recordsCached(fresh) {
+  var c = fresh ? null : cacheGetGz(REC_CACHE_KEY);
   if (c) return c;
   var data = getRecords();
   cachePutGz(REC_CACHE_KEY, data);
@@ -176,15 +309,15 @@ function historyCached(empId) {
   for (var i = 0; i < all.length; i++) if (S(all[i].empId) === id) out.push(all[i]);
   return out;
 }
-function stockCached() {
-  var c = cacheGetGz(STK_CACHE_KEY);
+function stockCached(fresh) {
+  var c = fresh ? null : cacheGetGz(STK_CACHE_KEY);
   if (c) return c;
   var data = getStock();
   cachePutGz(STK_CACHE_KEY, data);
   return data;
 }
-function movementsCached() {
-  var c = cacheGetGz(MOV_CACHE_KEY);
+function movementsCached(fresh) {
+  var c = fresh ? null : cacheGetGz(MOV_CACHE_KEY);
   if (c) return c;
   var data = getMovements(200);
   cachePutGz(MOV_CACHE_KEY, data);
@@ -608,7 +741,10 @@ function isAdminPin(pin) {
   }
   return false;
 }
+/* จัดการบัญชี/รายการยา: login เป็นแอดมินอยู่แล้วไม่ต้องส่ง PIN ซ้ำ (หน้าเว็บรุ่นเก่ายังต้องส่ง) */
+function isAdminCall(pin) { return CUR ? CUR.admin : isAdminPin(pin); }
 function adminNameFromPin(pin) {
+  if (CUR) return CUR.name + ' (' + CUR.badge + ')';
   var users = parseUsers();
   for (var i = 0; i < users.length; i++) if (S(users[i].pin) === S(pin) && /admin/i.test(users[i].role)) return users[i].name + ' (' + users[i].badge + ')';
   return 'admin';
@@ -736,6 +872,7 @@ function updateRecord(p) {
 function changePin(p) {
   var newPin = S(p.newPin);
   if (!/^\d{4,}$/.test(newPin)) return { ok: false, error: 'PIN ใหม่ต้องเป็นตัวเลขอย่างน้อย 4 หลัก' };
+  var wait = tooManyFails(p.badge); if (wait) return wait;
   var lock = LockService.getScriptLock(); lock.waitLock(15000);
   try {
     var sh = SS.getSheetByName('User');
@@ -743,8 +880,9 @@ function changePin(p) {
     var v = sh.getDataRange().getValues();
     for (var i = 1; i < v.length; i++) {
       if (S(v[i][1]) === S(p.badge)) {
-        if (S(v[i][2]) !== S(p.currentPin)) return { ok: false, error: 'PIN ปัจจุบันไม่ถูกต้อง' };
+        if (S(v[i][2]) !== S(p.currentPin)) { addFail(p.badge); return { ok: false, error: 'PIN ปัจจุบันไม่ถูกต้อง' }; }
         sh.getRange(i + 1, 3).setValue(newPin);
+        clearFails(p.badge); clearBootCache();
         return { ok: true };
       }
     }
@@ -761,7 +899,7 @@ function findUserRow(sh, badge) {
   return -1;
 }
 function addUser(p) {
-  if (!isAdminPin(p.adminPin)) return { ok: false, error: 'PIN ผู้ดูแลไม่ถูกต้อง' };
+  if (!isAdminCall(p.adminPin)) return { ok: false, error: 'PIN ผู้ดูแลไม่ถูกต้อง' };
   var name = S(p.name), badge = S(p.badge), pin = S(p.pin), role = S(p.role) || 'recoder';
   if (!name || !badge || !pin) return { ok: false, error: 'กรอกข้อมูลไม่ครบ' };
   if (!/^\d{4,}$/.test(pin)) return { ok: false, error: 'PIN ต้องเป็นตัวเลขอย่างน้อย 4 หลัก' };
@@ -775,7 +913,7 @@ function addUser(p) {
   } finally { lock.releaseLock(); }
 }
 function updateUser(p) {
-  if (!isAdminPin(p.adminPin)) return { ok: false, error: 'PIN ผู้ดูแลไม่ถูกต้อง' };
+  if (!isAdminCall(p.adminPin)) return { ok: false, error: 'PIN ผู้ดูแลไม่ถูกต้อง' };
   var lock = LockService.getScriptLock(); lock.waitLock(15000);
   try {
     var sh = SS.getSheetByName('User'); if (!sh) return { ok: false, error: 'ไม่พบชีต User' };
@@ -793,7 +931,7 @@ function updateUser(p) {
   } finally { lock.releaseLock(); }
 }
 function deleteUser(p) {
-  if (!isAdminPin(p.adminPin)) return { ok: false, error: 'PIN ผู้ดูแลไม่ถูกต้อง' };
+  if (!isAdminCall(p.adminPin)) return { ok: false, error: 'PIN ผู้ดูแลไม่ถูกต้อง' };
   var lock = LockService.getScriptLock(); lock.waitLock(15000);
   try {
     var sh = SS.getSheetByName('User'); if (!sh) return { ok: false, error: 'ไม่พบชีต User' };
