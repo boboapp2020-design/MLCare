@@ -50,11 +50,34 @@
 
   /* ---------- API ---------- */
   var TOKEN = (typeof API_TOKEN !== "undefined" && API_TOKEN) ? ("" + API_TOKEN) : "";
-  function apiGet(action, params) {
-    var u = API + (API.indexOf("?") < 0 ? "?" : "&") + "action=" + encodeURIComponent(action);
+  /* ตัวคั่น (Vercel) เร็วแต่บางเครือข่ายตัดการเชื่อมต่อ ปล่อยไว้จะค้าง ~20 วิ
+     → ถ้าเงียบเกินกำหนดหรือต่อไม่ติด ให้ไปทางตรง (Apps Script) แทน */
+  var SHEET = (typeof SHEET_URL !== "undefined" && SHEET_URL) ? ("" + SHEET_URL).trim() : API;
+  var HAS_PROXY = USE_API && SHEET !== API;
+  var READ_WAIT = 3500, PING_WAIT = 3000;
+  var freshUntil = 0;               // เพิ่งเขียนทางตรง ตัวคั่นยังไม่รู้ → ช่วงนี้ขอของสดจากชีต
+  function readUrl(base, action, params) {
+    var u = base + (base.indexOf("?") < 0 ? "?" : "&") + "action=" + encodeURIComponent(action);
     if (params) for (var k in params) if (params.hasOwnProperty(k)) u += "&" + k + "=" + encodeURIComponent(params[k]);
     if (TOKEN) u += "&token=" + encodeURIComponent(TOKEN);
-    return fetch(u, { method: "GET" }).then(function (r) { return r.json(); })
+    return u;
+  }
+  function getJson(u) { return fetch(u, { method: "GET" }).then(function (r) { return r.json(); }); }
+  function apiGet(action, params) {
+    if (!HAS_PROXY) return getJson(readUrl(API, action, params));
+    var viaParams = params;
+    if (Date.now() < freshUntil) { viaParams = { fresh: 1 }; for (var k in (params || {})) viaParams[k] = params[k]; }
+    return new Promise(function (resolve, reject) {
+      var failed = 0, direct = false;
+      function lose(e) { if (++failed === 2) reject(e); }
+      function goDirect() {
+        if (direct) return; direct = true;
+        getJson(readUrl(SHEET, action, params)).then(resolve, lose);
+      }
+      var timer = setTimeout(goDirect, READ_WAIT);
+      getJson(readUrl(API, action, viaParams)).then(function (res) { clearTimeout(timer); resolve(res); },
+        function (e) { clearTimeout(timer); goDirect(); lose(e); });
+    })
       .then(function (res) { if (res && res.stale) staleSeen = true; return res; });
   }
   var staleSeen = false;            // ตัวคั่นตอบของเก่ามาก่อน และกำลังดึงของใหม่อยู่
@@ -62,11 +85,27 @@
   function apiPost(action, payload) {
     var body = { action: action, payload: payload };
     if (TOKEN) body.token = TOKEN;
-    return fetch(API, {
-      method: "POST",
-      headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify(body)
-    }).then(function (r) { return r.json(); });
+    function send(url) {
+      return fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify(body)
+      }).then(function (r) { return r.json(); });
+    }
+    if (!HAS_PROXY) return send(API);
+    /* เลือกทางให้จบก่อนส่ง แล้วส่งครั้งเดียว — ห้ามส่งซ้ำสองทาง เดี๋ยวบันทึกเบิ้ล */
+    return proxyReachable().then(function (ok) {
+      if (ok) return send(API);
+      freshUntil = Date.now() + 120000;
+      return send(SHEET);
+    });
+  }
+  function proxyReachable() {
+    return new Promise(function (resolve) {
+      var t = setTimeout(function () { resolve(false); }, PING_WAIT);
+      getJson(readUrl(API, "ping")).then(function (r) { clearTimeout(t); resolve(!!(r && r.ok)); },
+        function () { clearTimeout(t); resolve(false); });
+    });
   }
 
   /* ---------- data store (API หรือ localStorage) ---------- */

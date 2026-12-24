@@ -103,6 +103,7 @@ export async function GET(request) {
   const p = new URL(request.url).searchParams;
   if (p.get('token') !== TOKEN) return reply({ ok: false, error: 'unauthorized' });
   const action = p.get('action') || 'bootstrap';
+  if (action === 'ping') return reply({ ok: true });             // หน้าเว็บใช้เช็คทางก่อนส่งบันทึก
   const name = action === 'history' ? 'records' : action;      // ประวัติรายคน = กรองจากบันทึกชุดเดียวกัน
   if (!READS.includes(name)) return reply({ ok: false, error: 'unknown action: ' + action });
 
