@@ -395,7 +395,7 @@ textarea.inp{resize:vertical;min-height:70px}
    ============================================================ */
 .modal-overlay{
   position:fixed;inset:0;z-index:50;display:grid;place-items:center;
-  background:rgba(9,60,72,.45);backdrop-filter:blur(3px);padding:16px;
+  background:rgba(15,30,60,.5);backdrop-filter:blur(3px);padding:16px;
 }
 .modal{
   width:100%;max-width:440px;background:#fff;border-radius:24px;
