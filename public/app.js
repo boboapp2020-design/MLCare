@@ -609,7 +609,7 @@
     return apiGet("allergies").then(function (res) {
       if (!res || !res.ok) throw new Error("allergies");
       allergyReady = true; allergies = {}; res.allergies.forEach(function (a) { allergies[a.key] = a; });
-      showAllergy();
+      showAllergy(); showEditAllergy();
     }).catch(function () { /* โหลดไม่ได้ = คงของเดิม (ถ้าไม่เคยได้เลย แถบจะเตือนให้ถามเอง) */ });
   }
   function currentAllergy() { return currentEmp ? allergies[personKey(currentEmp)] || null : null; }
@@ -1634,17 +1634,47 @@
   }
   /* แก้ไขรายการ (#5) */
   var editingCode = null;
-  /* แถวยาในกล่องแก้ไข — dropdown + จำนวน + ปุ่มลบ (ไม่มีคำเตือนเหมือนหน้าบันทึก) */
+  /* แพ้ยาในกล่องแก้ไข: เตือนและให้ยืนยันซ้ำ ไม่บล็อก
+     เพราะบันทึกต้องแก้ให้ตรงกับยาที่จ่ายไปจริงได้ */
+  var editKey = "", editOldMeds = [], editAck = "";
+  function editAllergy() { return allergies[editKey] || null; }
+  function isEditAllergic(name) { var a = editAllergy(); return !!a && a.meds.indexOf(name) >= 0; }
+  function showEditAllergy() {
+    if ($("edit-modal").classList.contains("hidden")) return;
+    var a = editAllergy(), box = $("edit-allergy");
+    box.className = "allergy-box " + (hasAllergy(a) ? "has" : a ? "none" : "unknown");
+    $("edit-allergy-text").innerHTML = hasAllergy(a) ? "<b>แพ้ยา:</b> " + esc(allergyText(a)) : a ? "ไม่แพ้ยา (สอบถามแล้ว)"
+      : allergyReady ? "ยังไม่มีข้อมูลแพ้ยา" : "กำลังโหลดข้อมูลแพ้ยา…";
+    var l = $("edit-med-list").querySelectorAll(".med-line");
+    for (var i = 0; i < l.length; i++) editMedHint(l[i]);
+  }
+  function editMedHint(line) {
+    var v = line.querySelector(".med-name").value, hint = line.querySelector(".med-hint");
+    var bad = v !== "" && v !== "none" && isEditAllergic(DB.medicines[+v].name);
+    hint.className = "med-hint" + (bad ? " danger" : "");
+    hint.innerHTML = bad ? ic("warn") + "คนนี้แพ้ยานี้" : "";
+  }
+  function resetEditAck() { editAck = ""; $("edit-ok").textContent = "บันทึกการแก้ไข"; $("edit-err").textContent = ""; }
+  /* คืนข้อความที่ต้องให้ยืนยัน ("" = บันทึกได้เลย) — ยาที่อยู่ในบันทึกเดิมอยู่แล้วไม่ถามซ้ำ */
+  function editAllergyWarning(meds) {
+    var added = meds.filter(function (m) { return m.qty !== "-" && editOldMeds.indexOf(m.name) < 0; });
+    if (!added.length) return "";
+    if (!allergyReady) return "โหลดข้อมูลแพ้ยาไม่ได้ กรุณาตรวจสอบเองว่าคนนี้ไม่แพ้ยาที่เพิ่ม";
+    var bad = added.filter(function (m) { return isEditAllergic(m.name); });
+    return bad.length ? "คนนี้แพ้ยาที่เพิ่ม: " + bad.map(function (m) { return m.name; }).join(", ") + " — ยืนยันเฉพาะเมื่อจ่ายยานี้ไปแล้วจริง" : "";
+  }
+  /* แถวยาในกล่องแก้ไข — dropdown + จำนวน + ปุ่มลบ + เตือนแพ้ยา */
   function addEditMedLine(name, qty) {
     var wrap = document.createElement("div");
     wrap.className = "med-line";
     wrap.innerHTML =
       '<div class="m-name"><select class="inp med-name">' + medOptionsHTML() + '</select></div>' +
       '<div class="m-qty"><input class="inp med-qty" type="number" min="1" placeholder="จำนวน"><span class="unit-chip med-unit">หน่วย</span></div>' +
-      '<button type="button" class="m-del" title="ลบ" aria-label="ลบรายการยา">✕</button>';
+      '<button type="button" class="m-del" title="ลบ" aria-label="ลบรายการยา">✕</button><div class="med-hint"></div>';
     var sel = wrap.querySelector(".med-name"), unitEl = wrap.querySelector(".med-unit"), qtyEl = wrap.querySelector(".med-qty");
     function sync() {
       var idx = sel.value;
+      editMedHint(wrap);
       if (idx === "none") { unitEl.textContent = "-"; qtyEl.value = ""; qtyEl.disabled = true; return; }
       qtyEl.disabled = false;
       unitEl.textContent = idx === "" ? "หน่วย" : DB.medicines[+idx].unit;
@@ -1655,8 +1685,8 @@
     }
     sync();
     if (qty && sel.value !== "none") qtyEl.value = qty;
-    sel.addEventListener("change", sync);
-    wrap.querySelector(".m-del").addEventListener("click", function () { wrap.remove(); });
+    sel.addEventListener("change", function () { sync(); resetEditAck(); });
+    wrap.querySelector(".m-del").addEventListener("click", function () { wrap.remove(); resetEditAck(); });
     $("edit-med-list").appendChild(wrap);
   }
   function collectEditMeds() {
@@ -1674,6 +1704,9 @@
     for (var i = 0; i < list.length; i++) if (list[i].code === code) { r = list[i]; break; }
     if (!r) return;
     editingCode = code;
+    editKey = personKey({ id: r.empId, firstName: r.empName, department: r.department });
+    editOldMeds = recMeds(r).map(function (m) { return m.name; });
+    resetEditAck();
     buildSymptomOptions($("edit-symptom"));
     var sel = $("edit-symptom"), other = $("edit-symptom-other"), sym = r.symptom || "";
     if (isOther(sym)) {
@@ -1696,6 +1729,7 @@
     $("edit-pin").value = ""; $("edit-err").textContent = "";
     $("edit-code").textContent = code;
     show($("edit-modal"));
+    if (USE_API) { show($("edit-allergy")); showEditAllergy(); loadAllergies().then(showEditAllergy); } else hide($("edit-allergy"));
   }
   function saveEdit() {
     var sel = $("edit-symptom"), sym = sel.value;
@@ -1709,6 +1743,10 @@
       if (isNaN(q) || q <= 0) { $("edit-err").textContent = "กรุณากรอกจำนวนของ “" + meds[mi].name + "” ให้ถูกต้อง"; return; }
     }
     var pin = $("edit-pin").value.trim(); if (!pin) { $("edit-err").textContent = "กรุณากรอก PIN"; return; }
+    var warn = USE_API ? editAllergyWarning(meds) : "";
+    if (warn && editAck !== warn) {
+      editAck = warn; $("edit-err").textContent = "⚠ " + warn; $("edit-ok").textContent = "ยืนยันบันทึก"; return;
+    }
     var btn = $("edit-ok"); btn.disabled = true; $("edit-err").textContent = "กำลังบันทึก…";
     storeUpdateRecord(editingCode, { symptom: sym, note: $("edit-note").value.trim(), meds: meds, pin: pin }).then(function () {
       btn.disabled = false; hide($("edit-modal")); toast("แก้ไขรายการ " + editingCode + " แล้ว"); adminLoad(true);

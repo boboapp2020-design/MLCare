@@ -1,7 +1,7 @@
 /* MLCare Service Worker — ให้ติดตั้งเป็นแอป + ใช้งานออฟไลน์ได้
    กลยุทธ์: network-first สำหรับไฟล์แอป (โค้ดใหม่ขึ้นเสมอเมื่อออนไลน์),
             fallback เป็น cache เมื่อออฟไลน์. ไม่ยุ่งกับ API (cross-origin). */
-var CACHE = 'mlcare-v5';
+var CACHE = 'mlcare-v6';
 var SHELL = [
   '.', 'index.html', 'styles.css',
   'config.js', 'data.js', 'app.js', 'employees.js',
