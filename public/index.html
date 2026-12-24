@@ -383,43 +383,68 @@
     <div id="tab-dashboard" class="hidden">
       <div class="dash-greeting">
         <div class="dg-left">
-          <h2>สวัสดีค่ะ, <span id="dash-name">—</span></h2>
-          <p>ภาพรวมการให้บริการห้องพยาบาล</p>
+          <h2>แดชบอร์ดห้องพยาบาล</h2>
+          <p>ภาพรวมการให้บริการและคลังยา</p>
         </div>
         <div class="dg-right">
           <button class="btn-refresh" id="dash-report" type="button"><svg class="ic" aria-hidden="true"><use href="#i-print"/></svg>พิมพ์รายงานเดือนนี้</button>
-          <button class="btn-refresh" id="dash-refresh" type="button">
-            <svg viewBox="0 0 24 24" fill="none"><path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M18 3v4h-4M6 21v-4h4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            รีเฟรชข้อมูล
-          </button>
+          <button class="btn-refresh" id="dash-refresh" type="button"><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg>รีเฟรชข้อมูล</button>
           <div class="dg-updated"><small>อัปเดตล่าสุด</small><b id="dash-updated">—</b></div>
         </div>
       </div>
 
-      <div id="cluster-alert"></div>
-
-      <div class="kpi-row" id="kpi-row"></div>
-
-      <div class="dash-grid">
-        <div class="card ov-card">
-          <div class="ov-head"><span class="h-ic heart"><svg class="ic" aria-hidden="true"><use href="#i-steth"/></svg></span>
-            <div><h3>อาการยอดนิยม</h3><small>5 อันดับอาการที่พบบ่อย</small></div></div>
-          <div id="dash-symptoms"></div>
-          <button class="ov-foot foot-teal" data-goto="ahistory" type="button"><span><svg class="ic" aria-hidden="true"><use href="#i-clip"/></svg>ดูรายละเอียดทั้งหมด</span> <span>›</span></button>
+      <div class="dash-filters" role="group" aria-label="ตัวกรองข้อมูล">
+        <div class="seg" id="dash-period">
+          <button type="button" data-p="7">7 วัน</button><button type="button" data-p="30">30 วัน</button><button type="button" data-p="month">เดือนนี้</button><button type="button" data-p="90">90 วัน</button><button type="button" data-p="all">ทั้งหมด</button>
         </div>
-        <div class="card ov-card">
-          <div class="ov-head"><span class="h-ic green"><svg class="ic" aria-hidden="true"><use href="#i-pill"/></svg></span>
-            <div><h3>ยาที่จ่ายมากสุด</h3><small>5 อันดับยาที่จ่ายบ่อย</small></div></div>
-          <div id="dash-meds"></div>
-          <button class="ov-foot foot-green" data-goto="stock" type="button"><span><svg class="ic" aria-hidden="true"><use href="#i-pill"/></svg>ดูคลังยา</span> <span>›</span></button>
+        <select class="inp" id="dash-dept" aria-label="แผนกหรือบริษัท"></select>
+        <select class="inp" id="dash-type" aria-label="ประเภทผู้ใช้บริการ">
+          <option value="">พนักงานและผู้รับเหมา</option><option value="emp">เฉพาะพนักงาน</option><option value="con">เฉพาะผู้รับเหมา</option>
+        </select>
+        <span id="dash-range"></span>
+      </div>
+
+      <div class="dkpis" id="kpi-row"></div>
+
+      <div class="card dash-ins"><h3><span class="h-ic"><svg class="ic" aria-hidden="true"><use href="#i-clip"/></svg></span> สรุปสำคัญ</h3><ul id="dash-insights"></ul></div>
+
+      <div class="dash-2 wide">
+        <div class="card">
+          <h3><span class="h-ic"><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg></span> <span id="dash-trend-t">จำนวนผู้มาใช้บริการ</span></h3>
+          <div class="dlegend"><span><i></i>เจ็บป่วย</span><span><i class="acc"></i>อุบัติเหตุ</span><span id="dash-avg" class="avg"></span></div>
+          <div id="dash-trend"></div>
+          <details><summary>ดูเป็นตาราง</summary><div id="dash-trend-table" class="dscroll"></div></details>
         </div>
-        <div class="card ov-card">
-          <div class="ov-head"><span class="h-ic purple"><svg class="ic" aria-hidden="true"><use href="#i-building"/></svg></span>
-            <div><h3>แผนกที่ใช้บริการ</h3><small>5 อันดับแผนกที่ใช้บริการบ่อย</small></div></div>
-          <div id="dash-depts"></div>
-          <button class="ov-foot foot-purple" data-goto="analytics" type="button"><span><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg>ดูรายงานแผนก</span> <span>›</span></button>
+        <div class="card">
+          <h3><span class="h-ic"><svg class="ic" aria-hidden="true"><use href="#i-clock"/></svg></span> ช่วงเวลาที่คนมามาก</h3>
+          <p class="dnote">จำนวนครั้ง แยกตามวันและเวลา สีเข้มคือคนมามาก</p>
+          <div id="dash-heat"></div>
         </div>
       </div>
+
+      <div class="dash-2">
+        <div class="card">
+          <h3><span class="h-ic"><svg class="ic" aria-hidden="true"><use href="#i-steth"/></svg></span> อาการที่พบบ่อย</h3>
+          <p class="dnote">จำนวนครั้ง กดที่แถวเพื่อดูรายชื่อในประวัติ</p>
+          <div id="dash-symptoms"></div>
+        </div>
+        <div class="card">
+          <h3><span class="h-ic"><svg class="ic" aria-hidden="true"><use href="#i-building"/></svg></span> แผนกที่มาใช้บริการ</h3>
+          <div class="dlegend"><span><i></i>เจ็บป่วย</span><span><i class="acc"></i>อุบัติเหตุ</span></div>
+          <div id="dash-depts"></div>
+        </div>
+        <div class="card">
+          <h3><span class="h-ic"><svg class="ic" aria-hidden="true"><use href="#i-pill"/></svg></span> ยาที่จะหมดก่อน</h3>
+          <p class="dnote" id="dash-meds-sub"></p>
+          <div id="dash-meds" class="dscroll"></div>
+        </div>
+        <div class="card">
+          <h3><span class="h-ic"><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg></span> คนที่มาบ่อย</h3>
+          <p class="dnote">มาตั้งแต่ 3 ครั้งขึ้นไปในช่วงที่เลือก กดชื่อเพื่อดูประวัติ</p>
+          <div id="dash-repeat" class="dscroll"></div>
+        </div>
+      </div>
+      <div id="dash-tip" class="hidden" role="tooltip"></div>
     </div>
 
     <!-- ==================== ADMIN: ประวัติละเอียด ==================== -->
