@@ -7,14 +7,14 @@
 <link rel="icon" href="ICon.png">
 <!-- PWA: ติดตั้งเป็นแอปบนคอม/มือถือ -->
 <link rel="manifest" href="manifest.json">
-<meta name="theme-color" content="#0b6e86">
+<meta name="theme-color" content="#0b3f94">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="MLCare">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai+Looped:wght@400;500;600;700&family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -24,6 +24,7 @@
      ============================================================ -->
 <section id="view-login" class="login-wrap">
   <form id="login-form" class="login-stage" autocomplete="off">
+    <div class="login-title">เข้าสู่ระบบสำหรับพยาบาลผู้บันทึกข้อมูล</div>
     <input id="login-name"  class="ov-input ov-name"  type="text" placeholder="Badge ID" autocomplete="off" required>
     <input id="login-badge" class="ov-input ov-badge" type="password" inputmode="numeric" placeholder="Pin" autocomplete="off" required>
     <button id="login-btn" class="ov-btn" type="submit">
@@ -119,8 +120,8 @@
           </div>
 
           <div class="emp-mode">
-            <button class="emode-btn active" data-mode="emp" type="button">👤 พนักงาน</button>
-            <button class="emode-btn" data-mode="contractor" type="button">🦺 ผู้รับเหมา</button>
+            <button class="emode-btn active" data-mode="emp" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c1-4 4.500-6 8-6s7 2 8 6"/></svg>พนักงาน</button>
+            <button class="emode-btn" data-mode="contractor" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17h18M5 17v-2a7 7 0 0 1 14 0v2M10 8.300V5h4v3.300M3 17v2h18v-2"/></svg>ผู้รับเหมา</button>
           </div>
 
           <p class="desc" id="emp-desc">กรอกรหัสพนักงาน หรือพิมพ์ชื่อคนที่เคยมาแล้วเลือกจากรายการ ระบบจะดึงข้อมูลขึ้นมาอัตโนมัติ (หรือกด “ค้นหา” เพื่อหาตามชื่อ/หน่วยงาน)</p>
@@ -202,8 +203,8 @@
 
           <div class="form-group">
             <div class="emp-mode" style="margin-bottom:10px">
-              <button class="smode-btn active" data-smode="illness" type="button">🤒 เจ็บป่วย</button>
-              <button class="smode-btn" data-smode="accident" type="button">🩹 อุบัติเหตุ</button>
+              <button class="smode-btn active" data-smode="illness" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0zM12 9v8"/></svg>เจ็บป่วย</button>
+              <button class="smode-btn" data-smode="accident" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l9 16H3zM12 10v4M12 17v.010"/></svg>อุบัติเหตุ</button>
             </div>
             <label class="req" for="symptom" id="symptom-label">อาการป่วย</label>
             <select class="inp" id="symptom">
@@ -226,8 +227,8 @@
           <div class="form-group">
             <label class="chk-line" title="ติ๊กเมื่ออาการเกินขีดความสามารถของห้องพยาบาล ต้องส่งผู้ป่วยไปรักษาต่อที่โรงพยาบาล — ระบบจะบันทึกและนับในรายงานอุบัติเหตุ">
               <input type="checkbox" id="referral">
-              <span>🏥 ส่งต่อโรงพยาบาล</span>
-              <span class="help-i" aria-hidden="true" title="ติ๊กเมื่ออาการเกินขีดความสามารถของห้องพยาบาล ต้องส่งผู้ป่วยไปรักษาต่อที่โรงพยาบาล — ระบบจะบันทึกและนับในรายงานอุบัติเหตุ">ℹ️</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17V7h11v10M14 10h4l3 3.500V17h-2M9 17h6M7 9.500v4M5 11.500h4"/><circle cx="7" cy="17.500" r="2"/><circle cx="17" cy="17.500" r="2"/></svg><span>ส่งต่อโรงพยาบาล</span>
+              <span class="help-i" aria-hidden="true" title="ติ๊กเมื่ออาการเกินขีดความสามารถของห้องพยาบาล ต้องส่งผู้ป่วยไปรักษาต่อที่โรงพยาบาล — ระบบจะบันทึกและนับในรายงานอุบัติเหตุ"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.010"/></svg></span>
             </label>
           </div>
 
@@ -434,11 +435,11 @@
       <div class="dash-grid">
         <div class="card span2"><h3>📈 แนวโน้มการให้บริการ</h3><div id="an-trend"></div></div>
         <div class="card"><h3>⚧ สัดส่วนเพศ</h3><div id="an-gender"></div></div>
-        <div class="card"><h3>🤒 อาการที่พบบ่อย</h3><div id="an-symptom"></div></div>
-        <div class="card"><h3>👤 พนักงานที่ใช้บริการบ่อย</h3><div id="an-emp"></div></div>
+        <div class="card"><h3>อาการที่พบบ่อย</h3><div id="an-symptom"></div></div>
+        <div class="card"><h3>พนักงานที่ใช้บริการบ่อย</h3><div id="an-emp"></div></div>
         <div class="card"><h3>💊 ยาที่จ่ายบ่อย</h3><div id="an-meds"></div></div>
         <div class="card"><h3>🎂 ช่วงอายุที่มาใช้บริการ</h3><div id="an-age"></div></div>
-        <div class="card"><h3>🩹 อุบัติเหตุ · ตามความรุนแรง</h3><div id="an-acc-sev"></div></div>
+        <div class="card"><h3>อุบัติเหตุ · ตามความรุนแรง</h3><div id="an-acc-sev"></div></div>
         <div class="card"><h3>🏭 อุบัติเหตุ · ตามแผนก</h3><div id="an-acc-dept"></div></div>
         <div class="card"><h3>👩‍⚕️ ตามพยาบาลผู้ให้บริการ</h3><div id="an-nurse"></div></div>
       </div>
