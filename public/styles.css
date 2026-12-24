@@ -820,6 +820,46 @@ input.inp[readonly]{border-style:solid;border-color:var(--line)}
 table.log th{background:#eaf2fc}
 .kpi{border:1px solid var(--line);background:#fff;border-radius:12px}
 
+/* ไอคอนเส้น */
+.ic{width:1.15em;height:1.15em;flex:0 0 auto;vertical-align:-.22em;margin-right:.35em;fill:none;stroke:currentColor;
+  stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.h-ic .ic,.kpi-ic .ic,.avatar-gear .ic,.btn-edit-row .ic,.btn-del-row .ic,.cluster-ic .ic{margin:0;vertical-align:middle}
+.h-ic .ic{width:20px;height:20px}
+.kpi-ic .ic{width:26px;height:26px}
+.avatar .avatar-gear .ic{width:12px;height:12px}
+.btn-edit-row .ic,.btn-del-row .ic{width:17px;height:17px}
+
+/* หน้าอื่นนอกจากหน้าบันทึก (รวมแอดมิน): หัวการ์ดแบบป้ายแผนก */
+.card{--cp:18px}
+.container>div:not(#tab-record) .card>h3:first-child,
+.container>div:not(#tab-record) .card>.card-head:first-child,
+.ov-card>.ov-head{margin:calc(var(--cp)*-1) calc(var(--cp)*-1) 14px!important;padding:9px 18px;min-height:52px;
+  background:var(--teal-deep);color:#fff;border-radius:11px 11px 0 0}
+.container>div:not(#tab-record) .card>h3:first-child,.ov-head h3,.container>div:not(#tab-record) .card-head h3{color:#fff;font-size:17px}
+.ov-head small{color:rgba(255,255,255,.82)}
+.container>div:not(#tab-record) .card>h3:first-child .h-ic,.card-head .h-ic,.ov-head .h-ic,.ov-head .h-ic.heart,.ov-head .h-ic.green,.ov-head .h-ic.purple{
+  width:32px;height:32px;flex-basis:32px;background:rgba(255,255,255,.16);color:#fff}
+#low-card,#exp-card{border-left:1px solid var(--line)}
+#low-card>h3:first-child{background:#9a5a0a!important}
+#exp-card>h3:first-child{background:#b43030!important}
+.foot-teal,.foot-green,.foot-purple{background:#eef4fb;color:var(--teal-deep);border-radius:8px}
+.foot-teal:hover,.foot-green:hover,.foot-purple:hover{background:#dfeafa}
+.kpi .kpi-ic{color:var(--teal-deep);background:#e8f0fb}
+.kpi-green .kpi-ic{color:#0b7f75;background:#e2f4f1}
+.kpi-amber .kpi-ic{color:#9a5a0a;background:#fdf0dd}
+.kpi-red .kpi-ic{color:#b43030;background:#fde9e9}
+.admin-head h2,.dash-greeting .dg-left h2{font-size:24px}
+table.log td.row-actions{display:table-cell}
+td.row-actions button+button{margin-left:6px}
+.ov-card>.ov-head{padding:11px 18px}
+.ov-head h3{line-height:1.3}
+.btn-refresh .ic{margin:0}
+.btn-refresh .ic,.btn-refresh svg{width:18px;height:18px}
+.btn-refresh{border-color:var(--teal-deep);background:#fff}
+.rk,.rk.m1,.rk.m2,.rk.m3{background:#e8f0fb;color:var(--teal-deep)}
+.rk.m1{background:var(--teal-deep);color:#fff}
+@media (min-height:980px){.card{--cp:22px}}
+
 /* ---- หน้า login: ตำแหน่งช่องเดิม เปลี่ยนภาพพื้นเป็นแบบสะอาด ---- */
 .login-wrap{background:linear-gradient(#fff 0 46%,var(--bg-2) 46%)}
 .login-stage{background:#fff;border:1px solid var(--line);border-radius:14px;

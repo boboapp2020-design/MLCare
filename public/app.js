@@ -36,6 +36,8 @@
   function $(id) { return document.getElementById(id); }
   function show(el) { el.classList.remove("hidden"); }
   function hide(el) { el.classList.add("hidden"); }
+  /* ไอคอนเส้นจากชุดใน index.html */
+  function ic(n) { return '<svg class="ic" aria-hidden="true"><use href="#i-' + n + '"/></svg>'; }
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
@@ -254,7 +256,7 @@
       var q = norm(input.value);
       items = opts.find(q).slice(0, 8);
       if (!items.length) { close(); return; }
-      box.innerHTML = '<div class="suggest-head">🕘 เคยใช้บริการ</div>' + items.map(function (v, i) {
+      box.innerHTML = '<div class="suggest-head">' + ic("clock") + 'เคยใช้บริการ</div>' + items.map(function (v, i) {
         return '<div class="suggest-item" role="option" id="' + box.id + "-" + i + '" data-i="' + i + '"><b>' + esc(v.label) + "</b><small>" + esc(v.sub) + "</small></div>";
       }).join("");
       active = q && opts.autoFirst && opts.autoFirst(q) ? 0 : -1;
@@ -586,7 +588,7 @@
       return '<div class="hist-item">' +
         '<div class="hist-top"><span class="hist-date">' + esc(fmtDate(r.datetime)) + '</span></div>' +
         '<div class="hist-sym">' + esc(r.symptom) + '</div>' +
-        '<div class="hist-med">💊 ' + esc(medsToText(r)) + '</div>' +
+        '<div class="hist-med">' + ic("pill") + esc(medsToText(r)) + '</div>' +
         '</div>';
     }).join("");
   }
@@ -986,13 +988,13 @@
     var w = window.open("", "_blank", "width=520,height=680");
     if (!w) { toast("เบราว์เซอร์บล็อกป๊อปอัป — อนุญาตก่อนพิมพ์"); return; }
     w.document.write('<html><head><meta charset="utf-8"><title>' + title + '</title><style>' +
-      'body{font-family:"Sarabun","Segoe UI",sans-serif;padding:20px;color:#0d3b46}' +
-      'h1{color:#0b6e86;font-size:20px;margin:0 0 2px}h2{color:#0b6e86;font-size:15px;margin:16px 0 6px;border-bottom:2px solid #d5eef2;padding-bottom:3px}' +
-      '.muted{color:#4a6b73;font-size:13px}.code{font-size:32px;font-weight:800;letter-spacing:6px;text-align:center;border:2px dashed #2bc4d6;border-radius:12px;padding:12px;margin:12px 0;color:#0b6e86}' +
-      'table{width:100%;border-collapse:collapse;font-size:13.5px;margin-top:4px}td,th{padding:5px 6px;text-align:left;border-bottom:1px solid #e6f2f5}th{color:#0b6e86}td.l{color:#4a6b73;width:36%}' +
-      '.tot{font-weight:800;color:#0b6e86}@media print{.noprint{display:none}}' +
+      'body{font-family:"Sarabun","Segoe UI",sans-serif;padding:20px;color:#14284b}' +
+      'h1{color:#0b3f94;font-size:20px;margin:0 0 2px}h2{color:#0b3f94;font-size:15px;margin:16px 0 6px;border-bottom:2px solid #d3deec;padding-bottom:3px}' +
+      '.muted{color:#50617d;font-size:13px}.code{font-size:32px;font-weight:800;letter-spacing:6px;text-align:center;border:2px dashed #1b66c9;border-radius:12px;padding:12px;margin:12px 0;color:#0b3f94}' +
+      'table{width:100%;border-collapse:collapse;font-size:13.5px;margin-top:4px}td,th{padding:5px 6px;text-align:left;border-bottom:1px solid #dfe8f3}th{color:#0b3f94}td.l{color:#50617d;width:36%}' +
+      '.tot{font-weight:800;color:#0b3f94}@media print{.noprint{display:none}}' +
       '</style></head><body>' + bodyHtml +
-      '<div class="noprint" style="margin-top:18px;text-align:center"><button onclick="window.print()" style="padding:10px 24px;border:0;border-radius:8px;background:#0b6e86;color:#fff;font-size:15px;cursor:pointer">🖨 พิมพ์</button></div>' +
+      '<div class="noprint" style="margin-top:18px;text-align:center"><button onclick="window.print()" style="padding:10px 24px;border:0;border-radius:8px;background:#0b3f94;color:#fff;font-size:15px;cursor:pointer">🖨 พิมพ์</button></div>' +
       '</body></html>');
     w.document.close();
     setTimeout(function () { try { w.print(); } catch (e) {} }, 400);
@@ -1160,12 +1162,12 @@
     var uniq = {}; recs.forEach(function (r) { if (r.empId) uniq[r.empId] = 1; });
     var low = adminData.stock.filter(function (s) { return s.qty <= 5; }).length;
     var kpis = [
-      { label: "บันทึกทั้งหมด", unit: "รายการ", value: recs.length, ic: "📋", c: "teal" },
-      { label: "วันนี้", unit: "รายการ", value: today, ic: "📅", c: "blue" },
-      { label: "เดือนนี้", unit: "รายการ", value: month, ic: "🗓️", c: "green" },
-      { label: "พนักงานที่ใช้บริการ", unit: "คน", value: Object.keys(uniq).length, ic: "👥", c: "purple" },
-      { label: "อุบัติเหตุ", unit: "ครั้ง · เดือนนี้", value: recs.filter(function (r) { var x = new Date(r.datetime); return isAccidentRec(r) && x.getFullYear() === now.getFullYear() && x.getMonth() === now.getMonth(); }).length, ic: "🩹", c: "red" },
-      { label: "ยาใกล้หมด (≤5)", unit: "รายการ", value: low, ic: "⚠️", c: "amber" }
+      { label: "บันทึกทั้งหมด", unit: "รายการ", value: recs.length, ic: ic("clip"), c: "teal" },
+      { label: "วันนี้", unit: "รายการ", value: today, ic: ic("calday"), c: "blue" },
+      { label: "เดือนนี้", unit: "รายการ", value: month, ic: ic("cal"), c: "green" },
+      { label: "พนักงานที่ใช้บริการ", unit: "คน", value: Object.keys(uniq).length, ic: ic("users"), c: "purple" },
+      { label: "อุบัติเหตุ", unit: "ครั้ง · เดือนนี้", value: recs.filter(function (r) { var x = new Date(r.datetime); return isAccidentRec(r) && x.getFullYear() === now.getFullYear() && x.getMonth() === now.getMonth(); }).length, ic: ic("bandage"), c: "red" },
+      { label: "ยาใกล้หมด (≤5)", unit: "รายการ", value: low, ic: ic("warn"), c: "amber" }
     ];
     $("kpi-row").innerHTML = kpis.map(function (k) {
       return '<div class="kpi kpi-' + k.c + '"><div class="kpi-ic">' + k.ic + '</div><div class="kpi-body"><b>' + k.value + '</b><small>' + esc(k.label) + '</small><span class="kpi-unit">' + esc(k.unit) + '</span></div></div>';
@@ -1175,7 +1177,7 @@
     var todaySymp = toItems(grpCount(todayRecs, function (r) { return (r.symptom || "").split(":")[0].trim(); }));
     var clusters = todaySymp.filter(function (s) { return s.value >= 3 && !isOther(s.label) && s.label; });
     $("cluster-alert").innerHTML = clusters.length
-      ? '<div class="cluster-box"><span class="cluster-ic">⚠️</span><div><b>พบอาการผิดปกติวันนี้</b><div class="cluster-list">' +
+      ? '<div class="cluster-box"><span class="cluster-ic">' + ic("warn") + '</span><div><b>พบอาการผิดปกติวันนี้</b><div class="cluster-list">' +
         clusters.map(function (c) { return esc(c.label) + " <b>" + c.value + " คน</b>"; }).join(" · ") +
         '</div><small>อาจเป็นสัญญาณการระบาด/อาหารเป็นพิษ — ควรตรวจสอบ</small></div></div>'
       : "";
@@ -1205,11 +1207,11 @@
       return "<tr><td class='code-cell'>" + esc(r.code) + edited + "</td><td>" + esc(fmtDate(r.datetime)) + "</td><td>" + esc(r.empId) +
         "</td><td>" + esc(r.empName) + "</td><td>" + esc(r.gender) + "</td><td>" + esc(r.age) + "</td><td>" + esc(r.department) +
         "</td><td>" + esc(r.symptom) + "</td><td>" + esc(mp.names) + "</td><td>" + esc(mp.qtys) + "</td><td>" + esc(r.nurseName) +
-        "</td><td class='row-actions'><button class='btn-edit-row' data-code='" + esc(r.code) + "' title='แก้ไข' aria-label='แก้ไขรายการ " + esc(r.code) + "'>✎</button>" +
-        "<button class='btn-del-row' data-code='" + esc(r.code) + "' title='ลบรายการนี้' aria-label='ลบรายการ " + esc(r.code) + "'>🗑</button></td></tr>";
+        "</td><td class='row-actions'><button class='btn-edit-row' data-code='" + esc(r.code) + "' title='แก้ไข' aria-label='แก้ไขรายการ " + esc(r.code) + "'>" + ic("edit") + "</button>" +
+        "<button class='btn-del-row' data-code='" + esc(r.code) + "' title='ลบรายการนี้' aria-label='ลบรายการ " + esc(r.code) + "'>" + ic("trash") + "</button></td></tr>";
     }).join('');
   }
-  var AN_COLORS = ['#12a0b8', '#e88f1c', '#8a5cd0', '#1f9d74', '#d64545', '#3f74d0', '#c05fa0'];
+  var AN_COLORS = ['#1b66c9', '#e88f1c', '#8a5cd0', '#1f9d74', '#d64545', '#3f74d0', '#c05fa0'];
   /* กราฟเส้น + พื้นที่ (SVG) */
   function svgLine(data) {
     if (!data.length) return '<div class="empty">— ไม่มีข้อมูล —</div>';
@@ -1223,17 +1225,17 @@
     var step = Math.max(1, Math.ceil(n / 8));
     var dots = '', labels = '';
     pts.forEach(function (p, i) {
-      dots += '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="3.2" fill="#0b6e86"><title>' + esc(data[i].label) + ': ' + data[i].value + '</title></circle>';
-      if (i % step === 0 || i === n - 1) labels += '<text x="' + p[0].toFixed(1) + '" y="' + (H - 8) + '" font-size="10" text-anchor="middle" fill="#4a6b73">' + esc(data[i].label) + '</text>';
+      dots += '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="3.2" fill="#0b3f94"><title>' + esc(data[i].label) + ': ' + data[i].value + '</title></circle>';
+      if (i % step === 0 || i === n - 1) labels += '<text x="' + p[0].toFixed(1) + '" y="' + (H - 8) + '" font-size="10" text-anchor="middle" fill="#50617d">' + esc(data[i].label) + '</text>';
     });
     var gy = pt + (H - pt - pb) * 0.5;
     return '<svg viewBox="0 0 ' + W + ' ' + H + '" class="an-svg" style="width:100%;height:auto;display:block">' +
-      '<defs><linearGradient id="ag" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2bc4d6" stop-opacity="0.35"/><stop offset="1" stop-color="#2bc4d6" stop-opacity="0.02"/></linearGradient></defs>' +
-      '<line x1="' + pl + '" y1="' + gy.toFixed(1) + '" x2="' + (W - pr) + '" y2="' + gy.toFixed(1) + '" stroke="#e6f2f5" stroke-width="1"/>' +
-      '<line x1="' + pl + '" y1="' + (H - pb) + '" x2="' + (W - pr) + '" y2="' + (H - pb) + '" stroke="#d5eef2" stroke-width="1"/>' +
-      '<text x="' + (pl - 6) + '" y="' + (pt + 4) + '" font-size="10" text-anchor="end" fill="#4a6b73">' + max + '</text>' +
+      '<defs><linearGradient id="ag" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b66c9" stop-opacity="0.35"/><stop offset="1" stop-color="#1b66c9" stop-opacity="0.02"/></linearGradient></defs>' +
+      '<line x1="' + pl + '" y1="' + gy.toFixed(1) + '" x2="' + (W - pr) + '" y2="' + gy.toFixed(1) + '" stroke="#dfe8f3" stroke-width="1"/>' +
+      '<line x1="' + pl + '" y1="' + (H - pb) + '" x2="' + (W - pr) + '" y2="' + (H - pb) + '" stroke="#d3deec" stroke-width="1"/>' +
+      '<text x="' + (pl - 6) + '" y="' + (pt + 4) + '" font-size="10" text-anchor="end" fill="#50617d">' + max + '</text>' +
       '<path d="' + area + '" fill="url(#ag)"/>' +
-      '<path d="' + line + '" fill="none" stroke="#12a0b8" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>' +
+      '<path d="' + line + '" fill="none" stroke="#1b66c9" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>' +
       dots + labels + '</svg>';
   }
   /* โดนัท (SVG) */
@@ -1249,8 +1251,8 @@
       legend += '<div class="lg-item"><span class="lg-dot" style="background:' + col + '"></span>' + esc(it.label) + ' <b>' + it.value + '</b> <span class="lg-pct">' + Math.round(it.value / total * 100) + '%</span></div>';
     });
     return '<div class="donut-wrap"><svg viewBox="0 0 140 140" style="width:132px;height:132px;flex:0 0 auto">' + segs +
-      '<text x="70" y="66" text-anchor="middle" font-size="12" fill="#4a6b73">รวม</text>' +
-      '<text x="70" y="86" text-anchor="middle" font-size="20" font-weight="800" fill="#0d3b46">' + total + '</text></svg>' +
+      '<text x="70" y="66" text-anchor="middle" font-size="12" fill="#50617d">รวม</text>' +
+      '<text x="70" y="86" text-anchor="middle" font-size="20" font-weight="800" fill="#14284b">' + total + '</text></svg>' +
       '<div class="donut-legend">' + legend + '</div></div>';
   }
   /* อันดับ (มีเลข + เหรียญ Top 3) */
@@ -1284,11 +1286,11 @@
 
     if ($("an-sub")) $("an-sub").textContent = "ช่วง " + period + " วันล่าสุด • " + periodTotal + " ครั้ง";
     var kpis = [
-      { ic: "📋", c: "teal", value: periodTotal, label: "บริการในช่วงนี้", unit: "ครั้ง" },
-      { ic: "📈", c: "blue", value: (periodTotal / period).toFixed(1), label: "เฉลี่ยต่อวัน", unit: "ครั้ง/วัน" },
-      { ic: "🔥", c: "amber", value: busiest.value < 0 ? 0 : busiest.value, label: "วันที่มากสุด (" + busiest.label + ")", unit: "ครั้ง" },
-      { ic: "👥", c: "purple", value: Object.keys(uniq).length, label: "พนักงานทั้งหมด", unit: "คน" },
-      { ic: "🤒", c: "green", value: topSymp, label: "อาการอันดับ 1", unit: "" }
+      { ic: ic("clip"), c: "teal", value: periodTotal, label: "บริการในช่วงนี้", unit: "ครั้ง" },
+      { ic: ic("trend"), c: "blue", value: (periodTotal / period).toFixed(1), label: "เฉลี่ยต่อวัน", unit: "ครั้ง/วัน" },
+      { ic: ic("chart"), c: "amber", value: busiest.value < 0 ? 0 : busiest.value, label: "วันที่มากสุด (" + busiest.label + ")", unit: "ครั้ง" },
+      { ic: ic("users"), c: "purple", value: Object.keys(uniq).length, label: "พนักงานทั้งหมด", unit: "คน" },
+      { ic: ic("thermo"), c: "green", value: topSymp, label: "อาการอันดับ 1", unit: "" }
     ];
     $("an-kpi").innerHTML = kpis.map(function (k) {
       var big = String(k.value).length > 6 ? "font-size:17px" : "";
@@ -1354,9 +1356,9 @@
     lotAlerts.sort(function (a, b) { return a.e.days - b.e.days; });
 
     $("stock-kpi").innerHTML =
-      '<div class="kpi kpi-teal"><div class="kpi-ic">📦</div><div class="kpi-body"><b>' + meds.length + '</b><small>รายการยาทั้งหมด</small></div></div>' +
-      '<div class="kpi kpi-amber"><div class="kpi-ic">⚠️</div><div class="kpi-body"><b>' + low.length + '</b><small>ใกล้หมด/หมด (≤5)</small></div></div>' +
-      '<div class="kpi kpi-red"><div class="kpi-ic">⏰</div><div class="kpi-body"><b>' + lotAlerts.length + '</b><small>ล็อตใกล้หมดอายุ/หมดอายุ</small></div></div>';
+      '<div class="kpi kpi-teal"><div class="kpi-ic">' + ic("box") + '</div><div class="kpi-body"><b>' + meds.length + '</b><small>รายการยาทั้งหมด</small></div></div>' +
+      '<div class="kpi kpi-amber"><div class="kpi-ic">' + ic("warn") + '</div><div class="kpi-body"><b>' + low.length + '</b><small>ใกล้หมด/หมด (≤5)</small></div></div>' +
+      '<div class="kpi kpi-red"><div class="kpi-ic">' + ic("clock") + '</div><div class="kpi-body"><b>' + lotAlerts.length + '</b><small>ล็อตใกล้หมดอายุ/หมดอายุ</small></div></div>';
 
     $("stock-low").innerHTML = low.length
       ? '<div class="low-list">' + low.map(function (m) {
@@ -1389,8 +1391,8 @@
         "<input type='date' class='inp stock-exp-in' title='วันหมดอายุ (ถ้ามี)'>" +
         "<button class='btn-add-stock' data-name='" + esc(s.name) + "' data-unit='" + esc(s.unit) + "'>+ รับเข้า</button></div></td>" +
         "<td><div class='stock-manage'>" +
-        "<button class='btn-mini btn-adjust' data-name='" + esc(s.name) + "' data-unit='" + esc(s.unit) + "' data-qty='" + s.qty + "' title='แก้คงเหลือให้ตรงกับที่นับจริง'>✎ ปรับยอด</button>" +
-        "<button class='btn-mini btn-delmed' data-name='" + esc(s.name) + "' title='ลบยาออกจากรายการ (ต้องใช้ PIN)'>🗑 ลบยา</button>" +
+        "<button class='btn-mini btn-adjust' data-name='" + esc(s.name) + "' data-unit='" + esc(s.unit) + "' data-qty='" + s.qty + "' title='แก้คงเหลือให้ตรงกับที่นับจริง'>" + ic("edit") + "ปรับยอด</button>" +
+        "<button class='btn-mini btn-delmed' data-name='" + esc(s.name) + "' title='ลบยาออกจากรายการ (ต้องใช้ PIN)'>" + ic("trash") + "ลบยา</button>" +
         "</div></td></tr>";
     }).join('') || '<tr><td colspan="6" class="empty">ไม่มีรายการยา</td></tr>';
     var mv = adminData.movements;
@@ -1611,8 +1613,8 @@
         "<td>" + esc(u.badge) + "</td>" +
         "<td><span class='pin-mask' title='ดู PIN เดิมไม่ได้ — ตั้งใหม่ได้ที่ปุ่มแก้ไข'>••••</span></td>" +
         "<td><span class='role-tag " + (admin ? "role-admin" : "role-nurse") + "'>" + esc(roleLabel(u.role)) + "</span></td>" +
-        "<td class='row-actions'><button class='btn-edit-row u-edit' data-badge='" + esc(u.badge) + "' title='แก้ไข' aria-label='แก้ไขบัญชี " + esc(u.name) + "'>✎</button>" +
-        (isMe ? "" : "<button class='btn-del-row u-del' data-badge='" + esc(u.badge) + "' title='ลบ' aria-label='ลบบัญชี " + esc(u.name) + "'>🗑</button>") + "</td></tr>";
+        "<td class='row-actions'><button class='btn-edit-row u-edit' data-badge='" + esc(u.badge) + "' title='แก้ไข' aria-label='แก้ไขบัญชี " + esc(u.name) + "'>" + ic("edit") + "</button>" +
+        (isMe ? "" : "<button class='btn-del-row u-del' data-badge='" + esc(u.badge) + "' title='ลบ' aria-label='ลบบัญชี " + esc(u.name) + "'>" + ic("trash") + "</button>") + "</td></tr>";
     }).join('') || "<tr><td colspan='5' class='empty'>ไม่มีบัญชี</td></tr>";
   }
   function reloadUsers() {
