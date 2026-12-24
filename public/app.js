@@ -8,6 +8,7 @@
   var LS_SESSION = "mlcare_session";
   var LS_QUEUE = "mlcare_queue";
   var LS_TAB = "mlcare_tab";          // จำแท็บล่าสุด — F5 แล้วกลับหน้าเดิม
+  var LS_VISITORS = "mlcare_visitors"; // รายชื่อผู้เคยใช้บริการ (ไม่มีข้อมูลการรักษา) — ล้างตอน logout
   var LS_ADMIN = "mlcare_admin";      // ข้อมูลแอดมินชุดล่าสุด — เปิดแล้วเห็นทันที (ล้างตอน logout)
 
   var USE_API = (typeof API_URL !== "undefined" && API_URL && ("" + API_URL).trim() !== "");
@@ -132,8 +133,125 @@
     }, function () { /* ยังออฟไลน์ — เก็บไว้ก่อน */ });
   }
   function storeListRecords() {
-    if (USE_API) return apiGet("records").then(function (res) { return (res && res.records) || []; });
+    if (USE_API) return apiGet("records").then(function (res) {
+      var list = (res && res.records) || [];
+      if (res && res.ok) learnVisitors(list);
+      return list;
+    });
+    learnVisitors(loadRecords());
     return Promise.resolve(loadRecords());
+  }
+
+  /* ---------- ผู้เคยใช้บริการ (แนะนำชื่อตอนพิมพ์) ----------
+     ดึงจากบันทึกในชีต จึงเห็นเหมือนกันทุกเครื่อง — เก็บเฉพาะชื่อ/อายุ/บริษัท ไม่เก็บอาการหรือยา */
+  var CONTRACTOR_ID = "รับเหมา";
+  var visitors = { emp: [], con: [] };          // เรียงจากมาล่าสุดก่อน
+  function toVisitor(r) {
+    var name = ("" + (r.empName || "")).trim().replace(/\s+/g, " ");
+    if (r.empId === CONTRACTOR_ID) {
+      if (!name) return null;
+      var sp = name.indexOf(" ");
+      return { type: "con", key: norm(name) + "|" + norm(r.department), name: name,
+        first: sp < 0 ? name : name.slice(0, sp), last: sp < 0 ? "" : name.slice(sp + 1),
+        age: r.age || "", company: r.department || "", t: r.datetime || "" };
+    }
+    return r.empId ? { type: "emp", key: "" + r.empId, name: name, t: r.datetime || "" } : null;
+  }
+  function saveVisitors() { try { localStorage.setItem(LS_VISITORS, JSON.stringify(visitors)); } catch (e) {} }
+  function learnVisitors(records) {
+    if (!currentNurse) return;                  // ออกจากระบบไปแล้วระหว่างรอเน็ต
+    var out = { emp: [], con: [] }, seen = {};
+    records.map(toVisitor).filter(Boolean)
+      .sort(function (a, b) { return a.t < b.t ? 1 : a.t > b.t ? -1 : 0; })
+      .forEach(function (v) {
+        var k = v.type + ":" + v.key; if (seen[k]) return;
+        seen[k] = true; out[v.type].push(v);
+      });
+    visitors = out; saveVisitors();
+  }
+  function rememberVisitor(rec) {
+    var v = toVisitor(rec); if (!v) return;
+    visitors[v.type] = [v].concat(visitors[v.type].filter(function (x) { return x.key !== v.key; }));
+    saveVisitors();
+  }
+  function loadVisitors() {
+    try { var c = JSON.parse(localStorage.getItem(LS_VISITORS)); if (c && c.emp && c.con) visitors = c; } catch (e) {}
+    storeListRecords().catch(function () {});   // อัปเดตเบื้องหลัง
+  }
+  /* กล่องรายชื่อใต้ช่องกรอก: คลิก/พิมพ์ = เปิด, ลูกศร+Enter = เลือก, Esc = ปิด */
+  function attachSuggest(input, opts) {
+    var box = document.createElement("div"), items = [], active = -1;
+    box.className = "suggest hidden"; box.id = input.id + "-suggest"; box.setAttribute("role", "listbox");
+    opts.host.classList.add("suggest-host"); opts.host.appendChild(box);
+    input.setAttribute("role", "combobox"); input.setAttribute("aria-autocomplete", "list");
+    input.setAttribute("aria-controls", box.id); input.setAttribute("aria-expanded", "false");
+    input.setAttribute("autocomplete", "off");
+    function close() { hide(box); items = []; active = -1; input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-activedescendant"); }
+    function mark() {
+      var els = box.querySelectorAll(".suggest-item");
+      for (var i = 0; i < els.length; i++) { els[i].classList.toggle("active", i === active); els[i].setAttribute("aria-selected", i === active ? "true" : "false"); }
+      if (active >= 0) { input.setAttribute("aria-activedescendant", els[active].id); els[active].scrollIntoView({ block: "nearest" }); }
+      else input.removeAttribute("aria-activedescendant");
+    }
+    function open() {
+      var q = norm(input.value);
+      items = opts.find(q).slice(0, 8);
+      if (!items.length) { close(); return; }
+      box.innerHTML = '<div class="suggest-head">🕘 เคยใช้บริการ</div>' + items.map(function (v, i) {
+        return '<div class="suggest-item" role="option" id="' + box.id + "-" + i + '" data-i="' + i + '"><b>' + esc(v.label) + "</b><small>" + esc(v.sub) + "</small></div>";
+      }).join("");
+      active = q && opts.autoFirst && opts.autoFirst(q) ? 0 : -1;
+      show(box); input.setAttribute("aria-expanded", "true"); mark();
+    }
+    function pick(i) { var v = items[i]; close(); if (v) opts.pick(v); }
+    input.addEventListener("input", open);
+    input.addEventListener("click", open);
+    input.addEventListener("blur", close);
+    input.addEventListener("keydown", function (e) {
+      if (e.isComposing) return;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        if (!items.length) { open(); return; }
+        active = e.key === "ArrowDown" ? (active + 1) % items.length : (active <= 0 ? items.length : active) - 1;
+        mark();
+      } else if (e.key === "Enter" && active >= 0) { e.preventDefault(); e.stopImmediatePropagation(); pick(active); }
+      else if (e.key === "Enter") close();
+      else if (e.key === "Escape" && items.length) { e.stopPropagation(); close(); }
+    });
+    box.addEventListener("mousedown", function (e) { e.preventDefault(); });   // ไม่ให้ช่องกรอกเสีย focus ก่อนคลิก
+    box.addEventListener("click", function (e) { var el = e.target.closest(".suggest-item"); if (el) pick(+el.dataset.i); });
+  }
+  function findPastEmployees(q) {
+    var out = [];
+    visitors.emp.forEach(function (v) {
+      var e = findEmpById(v.key); if (!e) return;   // ไม่อยู่ในทะเบียนพนักงานแล้ว
+      var name = ((e.firstName || "") + " " + (e.lastName || "")).trim();
+      if (q && norm(e.id + " " + name).indexOf(q) < 0) return;
+      out.push({ id: e.id, label: name, sub: e.id + (e.department ? " · " + e.department : "") });
+    });
+    return out;
+  }
+  function findPastContractors() {
+    var f = norm($("c-first").value), l = norm($("c-last").value);
+    return visitors.con.filter(function (v) {
+      return (!f || norm(v.name).indexOf(f) >= 0) && (!l || norm(v.last).indexOf(l) >= 0);
+    }).map(function (v) {
+      return { v: v, label: v.name, sub: [v.age ? v.age + " ปี" : "", v.company].filter(Boolean).join(" · ") };
+    });
+  }
+  function pickContractor(s) {
+    $("c-first").value = s.v.first; $("c-last").value = s.v.last; $("c-age").value = s.v.age; $("c-company").value = s.v.company;
+    currentEmp = null; hide($("contractor-box"));
+    toast("เติมข้อมูลให้แล้ว — ตรวจสอบอายุ/บริษัท แล้วกด “ยืนยัน”");
+    $("c-confirm").focus();
+  }
+  function setupSuggest() {
+    attachSuggest($("emp-search"), { host: $("emp-search").parentNode, find: findPastEmployees,
+      autoFirst: function (q) { return /\D/.test(q); },          // พิมพ์เป็นชื่อ → Enter เลือกคนแรกได้เลย
+      pick: function (s) { $("emp-search").value = s.id; selectEmployee(); } });
+    ["c-first", "c-last"].forEach(function (id) {
+      attachSuggest($(id), { host: $(id).parentNode, find: findPastContractors, pick: pickContractor });
+    });
   }
   /* สต๊อก (ใช้ร่วม: พยาบาลเช็กก่อนจ่าย + หน้าดูสต๊อก) */
   var stockData = [];
@@ -276,6 +394,7 @@
     resetForm();
     setupRole(isAdminRole(nurse.role));
     loadStockShared();
+    if (!isAdminRole(nurse.role)) loadVisitors();
     resetIdle();
   }
   /* แสดง/ซ่อนแท็บตามบทบาท: admin = แดชบอร์ด/ประวัติ/วิเคราะห์/สต๊อก (ไม่มีหน้าบันทึก) */
@@ -301,7 +420,8 @@
   }
   function logout() {
     localStorage.removeItem(LS_SESSION); currentNurse = null;
-    try { localStorage.removeItem(LS_ADMIN); } catch (e) {}   // ประวัติการรักษา ไม่ทิ้งค้างในเครื่องที่ใช้ร่วมกัน
+    try { localStorage.removeItem(LS_ADMIN); localStorage.removeItem(LS_VISITORS); } catch (e) {}
+    visitors = { emp: [], con: [] };   // ประวัติการรักษา ไม่ทิ้งค้างในเครื่องที่ใช้ร่วมกัน
     adminData.loaded = false; empHistCache = {};
     $("login-form").reset(); $("login-error").textContent = "";
     hide($("view-app")); show($("view-login"));
@@ -315,8 +435,8 @@
     for (var i = 0; i < btns.length; i++) btns[i].classList.toggle("active", btns[i].dataset.mode === mode);
     $("emp-card-title").textContent = isC ? "ข้อมูลผู้รับเหมา" : "ข้อมูลพนักงาน";
     $("emp-desc").textContent = isC
-      ? "กรอกข้อมูลผู้รับเหมา (ผู้รับเหมาไม่มีรหัสพนักงาน — กรอกเอง)"
-      : "กรอกรหัสพนักงานแล้วกด “เลือก” ระบบจะดึงข้อมูลขึ้นมาอัตโนมัติ (หรือกด “ค้นหา” เพื่อหาตามชื่อ/หน่วยงาน)";
+      ? "พิมพ์ชื่อ — ถ้าเคยมาแล้วเลือกจากรายการได้เลย ถ้ายังไม่เคยมาให้กรอกเอง"
+      : "กรอกรหัสพนักงาน หรือพิมพ์ชื่อคนที่เคยมาแล้วเลือกจากรายการ ระบบจะดึงข้อมูลขึ้นมาอัตโนมัติ (หรือกด “ค้นหา” เพื่อหาตามชื่อ/หน่วยงาน)";
     $("emp-lookup").classList.toggle("hidden", isC);
     $("contractor-fields").classList.toggle("hidden", !isC);
     $("emp-search-more").classList.toggle("hidden", isC);
@@ -657,6 +777,7 @@
     storeAddRecord(rec).then(function (res) {
       if (!rec.datetime) rec.datetime = new Date().toISOString();
       lastSlip = { rec: rec, code: res.code };
+      rememberVisitor(rec);                                     // รอบหน้าพิมพ์แล้วขึ้นชื่อให้เลือก
       if (rec.empId) delete empHistCache[rec.empId];            // ประวัติคนนี้เปลี่ยนแล้ว
       adminData.loaded = false;                                 // แอดมินเปิดครั้งหน้าดึงใหม่
       showCodeModal(res); refreshLog(); loadStockShared();
@@ -1545,6 +1666,7 @@
     ["c-first", "c-last", "c-age", "c-company"].forEach(function (id) {
       $(id).addEventListener("input", function () { if (empMode === "contractor" && currentEmp) { currentEmp = null; hide($("contractor-box")); } });
     });
+    setupSuggest();   // ต้องมาก่อน listener ด้านล่าง — Enter บนรายชื่อ = เลือกคนนั้น
     $("emp-search").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); selectEmployee(); } });
     $("btn-add-med").addEventListener("click", function () { addMedLine(); });
     $("record-form").addEventListener("submit", submitRecord);
