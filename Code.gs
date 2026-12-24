@@ -1076,8 +1076,7 @@ function checkStock(meds) {
    ตั้ง schedule: รันฟังก์ชัน installMonthlyBackup() ครั้งเดียวในตัวแก้ไข */
 function backupNow() {
   var name = SS.getName() + ' (สำรอง ' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd_HHmm') + ')';
-  var file = DriveApp.getFileById(SS.getId()).makeCopy(name);
-  return file.getId();
+  return SS.copy(name).getId();   // ใช้แค่สิทธิ์ชีต ไม่ต้องขอสิทธิ์ทั้ง Google Drive
 }
 function installMonthlyBackup() {
   var tg = ScriptApp.getProjectTriggers();
