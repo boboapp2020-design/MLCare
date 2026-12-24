@@ -209,9 +209,16 @@
               <div class="item"><small>แผนก</small><b id="e-dept">—</b></div>
             </div>
           </div>
+
+          <!-- แพ้ยา (พนักงานและผู้รับเหมา) -->
+          <div class="allergy-box hidden" id="allergy-box" role="status">
+            <svg class="ic" aria-hidden="true"><use href="#i-pill"/></svg>
+            <span id="allergy-text"></span>
+            <button class="btn-mini" id="allergy-edit" type="button">บันทึก</button>
+          </div>
         </div>
 
-        <!-- ประวัติการใช้บริการของพนักงานคนนี้ -->
+        <!-- ประวัติการใช้บริการของคนนี้ -->
         <div class="card history-card hidden" id="history-card">
           <h3><span class="h-ic"><svg viewBox="0 0 24 24" fill="none"><path d="M12 8v5l3 2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7"/></svg></span> ประวัติการใช้บริการ</h3>
           <p class="desc" id="history-sub">ประวัติการเข้าห้องพยาบาลของพนักงานคนนี้</p>
@@ -505,7 +512,7 @@
 
       <div class="card">
         <h3><span class="h-ic"><svg class="ic" aria-hidden="true"><use href="#i-box"/></svg></span> รายการยาในคลัง</h3>
-        <p class="desc" style="padding-left:0">กด “รับเข้า” เพื่อเพิ่มจำนวน — ยาที่มีวันหมดอายุ กรอกวันที่ด้วย (ไม่มีก็เว้นได้) · “ปรับยอด” = แก้คงเหลือให้ตรงกับที่นับจริง · “ลบยา” = เอาออกจากรายการ</p>
+        <p class="desc" style="padding-left:0">กด “รับเข้า” เพื่อเพิ่มจำนวน — ยาที่มีวันหมดอายุ กรอกวันที่ด้วย (ไม่มีก็เว้นได้) · “ปรับยอด” = แก้คงเหลือให้ตรงกับที่นับจริง · “ตั้งค่า” = เกณฑ์เตือนใกล้หมดและอาการที่ใช้ได้ · “ลบยา” = เอาออกจากรายการ</p>
         <div class="table-wrap">
           <table class="log stock-table">
             <thead><tr><th>ชื่อยา</th><th>หน่วย</th><th>คงเหลือรวม</th><th>ล็อต (จำนวน · วันหมดอายุ)</th><th style="width:340px">รับเข้าล็อตใหม่ (จำนวน + วันหมดอายุ)</th><th>จัดการ</th></tr></thead>
@@ -617,17 +624,41 @@
      ============================================================ -->
 <div class="modal-overlay hidden" id="med-modal">
   <div class="modal" style="max-width:440px;text-align:left">
-    <h3 style="text-align:center;color:var(--teal-deep)"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>เพิ่มยาใหม่</h3>
+    <h3 style="text-align:center;color:var(--teal-deep)"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg><span id="med-modal-title">เพิ่มยาใหม่</span></h3>
     <label style="display:block;margin:6px 0 4px">ชื่อยา</label>
     <input class="inp" id="m-name" type="text" placeholder="เช่น Paracetamol 500 mg">
     <label style="display:block;margin:12px 0 4px">หน่วยเบิก</label>
     <input class="inp" id="m-unit" type="text" placeholder="เช่น เม็ด / ขวด / หลอด / กล่อง">
     <label style="display:block;margin:12px 0 4px">อาการที่รักษา (เว้นได้)</label>
     <input class="inp" id="m-treats" type="text" placeholder="เช่น แก้ปวด ลดไข้">
+    <label style="display:block;margin:12px 0 4px" for="m-min">เตือน “ใกล้หมด” เมื่อเหลือไม่เกิน (เว้นว่าง = 5)</label>
+    <input class="inp" id="m-min" type="number" min="0" inputmode="numeric" placeholder="เช่น 200">
+    <label style="display:block;margin:12px 0 4px">ใช้ได้กับอาการ (ใช้เตือนเมื่อเลือกยาไม่ตรงอาการ — ไม่ติ๊กเลย = ใช้ค่าเดิมของระบบ)</label>
+    <div class="pick-list" id="m-symptoms"></div>
     <div id="m-err" style="color:#d64545;font-size:13px;min-height:18px;margin:8px 0"></div>
     <div class="warn-actions">
       <button class="btn-cancel" id="m-cancel" type="button">ยกเลิก</button>
       <button class="btn-proceed" id="m-save" type="button" style="background:var(--teal-deep)">บันทึก</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================
+     MODAL แพ้ยา
+     ============================================================ -->
+<div class="modal-overlay hidden" id="allergy-modal">
+  <div class="modal" style="max-width:480px;text-align:left">
+    <h3 style="text-align:center;color:var(--teal-deep)">ข้อมูลแพ้ยา</h3>
+    <p id="al-who" style="text-align:center;margin:2px 0 10px"></p>
+    <label style="display:block;margin:6px 0 4px">ยาที่แพ้ (ติ๊กได้หลายตัว)</label>
+    <div class="pick-list" id="al-meds"></div>
+    <label style="display:block;margin:12px 0 4px" for="al-note">ยาอื่นที่ไม่มีในรายการ / อาการที่เกิด</label>
+    <input class="inp" id="al-note" type="text" maxlength="500" placeholder="เช่น เพนิซิลลิน — ผื่นขึ้นทั้งตัว">
+    <div id="al-err" style="color:#d64545;font-size:13px;min-height:18px;margin:8px 0"></div>
+    <div class="warn-actions">
+      <button class="btn-cancel" id="al-cancel" type="button">ยกเลิก</button>
+      <button class="btn-cancel" id="al-none" type="button">ไม่แพ้ยา</button>
+      <button class="btn-proceed" id="al-save" type="button" style="background:var(--teal-deep)">บันทึก</button>
     </div>
   </div>
 </div>

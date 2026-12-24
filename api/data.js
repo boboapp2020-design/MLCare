@@ -17,21 +17,23 @@ const ORIGIN = process.env.SHEET_API_URL ||
 const FRESH_MS = 60 * 1000;          // ใหม่พอ ไม่ต้องดึงซ้ำ
 const KEEP_S = 24 * 60 * 60;         // เก็บได้นานสุด 1 วัน
 const SESSION_FRESH_MS = 10 * 60 * 1000;   // ถามชีตซ้ำว่าบัตรยังใช้ได้ไหมทุก 10 นาที
-const READS = ['bootstrap', 'records', 'stock', 'movements', 'users'];
+const READS = ['bootstrap', 'records', 'stock', 'movements', 'users', 'allergies'];
 const ADMIN_READS = ['movements', 'users'];
 const VISIT = ['records', 'stock', 'movements'];
 /* การเขียนแต่ละแบบกระทบข้อมูลชุดไหน */
 const IMPACT = {
   addRecord: VISIT, updateRecord: VISIT,
-  deleteRecord: ['records'], clearRecords: ['records'],
+  deleteRecord: VISIT, clearRecords: ['records'],
   addStock: ['stock', 'movements'], adjustStock: ['stock', 'movements'], clearStock: ['stock', 'movements'],
   clearMovements: ['movements'],
-  addMedicine: ['bootstrap'], deleteMedicine: ['bootstrap', 'stock'],
+  addMedicine: ['bootstrap'], updateMedicine: ['bootstrap'], setAllergy: ['allergies'],
+  deleteMedicine: ['bootstrap', 'stock'],
   addUser: ['users'], updateUser: ['users'], deleteUser: ['users'], changePin: [],
   login: []
 };
 const ACCOUNT_ACTIONS = ['updateUser', 'deleteUser', 'changePin'];   // อาจทำให้บัตรบางใบหมดสภาพ
 
+const CONTRACTOR_ID = 'รับเหมา';      // ผู้รับเหมาไม่มีรหัส แยกคนด้วยชื่อ + บริษัท
 const NEED_LOGIN = { ok: false, auth: true, error: 'กรุณาเข้าสู่ระบบใหม่' };
 const store = () => getCache({ namespace: 'mlcare-v2' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -160,7 +162,13 @@ async function read(action, name, s, p) {
   }
   if (action === 'history') {
     const id = String(p.empId || '').trim();
-    data = { ok: true, records: id ? data.records.filter((r) => r.empId === id) : [] };
+    const norm = (v) => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const con = id === CONTRACTOR_ID, n = norm(p.name), c = norm(p.company);
+    data = {
+      ok: true,
+      records: !id || (con && !n) ? [] : data.records.filter((r) =>
+        r.empId === id && (!con || (norm(r.empName) === n && norm(r.department) === c)))
+    };
   }
   return reply(stale ? { ...data, stale: true } : data);
 }

@@ -26,7 +26,7 @@
   if (typeof MEDICINES !== "undefined") MEDICINES.forEach(function (m) { SYMPTOM_MAP[m.name] = m.symptoms || []; });
   function attachSymptoms(list) {
     return list.map(function (m) {
-      return { name: m.name, unit: m.unit, treats: m.treats, symptoms: m.symptoms || SYMPTOM_MAP[m.name] || [] };
+      return { name: m.name, unit: m.unit, treats: m.treats, symptoms: m.symptoms || SYMPTOM_MAP[m.name] || [], min: m.min };
     });
   }
 
@@ -323,6 +323,15 @@
     return null;  // ไม่มีในคลัง = ไม่ track = ไม่บล็อก
   }
 
+  /* เกณฑ์ "ใกล้หมด" ของยาแต่ละตัว — แอดมินตั้งเองได้ ไม่ตั้ง = 5 */
+  var MIN_DEFAULT = 5;
+  function medByName(name) {
+    for (var i = 0; i < DB.medicines.length; i++) if (DB.medicines[i].name === name) return DB.medicines[i];
+    return null;
+  }
+  function medMin(name) { var m = medByName(name); return m && typeof m.min === "number" ? m.min : MIN_DEFAULT; }
+  function isLow(s) { return s.qty <= medMin(s.name); }
+
   /* รวมแคตตาล็อก + สต๊อก (ใช้ทั้งหน้าแอดมินและหน้าดูของพยาบาล) */
   function buildStockMeds() {
     var noD = function (n) { return !/ไม่จ่าย|ไม่ได้จ่าย/.test(n); };
@@ -353,7 +362,7 @@
       var meds = buildStockMeds();
       $("nstock-body").innerHTML = meds.map(function (s) {
         return "<tr><td>" + esc(s.name) + "</td><td>" + esc(s.unit) + "</td>" +
-          "<td><span class='stock-badge " + stockClass(s.qty) + "'>" + s.qty + "</span></td>" +
+          "<td><span class='stock-badge " + stockClass(s) + "'>" + s.qty + "</span></td>" +
           "<td class='lots-cell'>" + lotsCellHtml(s) + "</td></tr>";
       }).join('') || "<tr><td colspan='4' class='empty'>ไม่มีรายการยา</td></tr>";
     });
@@ -470,7 +479,7 @@
     resetForm();
     setupRole(isAdminRole(nurse.role));
     loadStockShared();
-    if (!isAdminRole(nurse.role)) loadVisitors();
+    if (!isAdminRole(nurse.role)) { loadVisitors(); loadAllergies(); }
     resetIdle();
   }
   /* แสดง/ซ่อนแท็บตามบทบาท: admin = แดชบอร์ด/ประวัติ/วิเคราะห์/สต๊อก (ไม่มีหน้าบันทึก) */
@@ -497,7 +506,7 @@
   function logout() {
     localStorage.removeItem(LS_SESSION); currentNurse = null;
     try { localStorage.removeItem(LS_ADMIN); localStorage.removeItem(LS_VISITORS); localStorage.removeItem(LS_BOOT); } catch (e) {}
-    visitors = { emp: [], con: [] };   // ประวัติการรักษา ไม่ทิ้งค้างในเครื่องที่ใช้ร่วมกัน
+    visitors = { emp: [], con: [] }; allergies = {}; allergyReady = false;   // ประวัติการรักษา ไม่ทิ้งค้างในเครื่องที่ใช้ร่วมกัน
     adminData = { records: [], stock: [], movements: [], loaded: false }; empHistCache = {};
     if (USE_API) { DB.employees = []; DB.nurses = []; deptsFilled = false; }
     var open = document.querySelectorAll(".modal-overlay:not(.hidden):not(#code-modal)");
@@ -520,6 +529,7 @@
     $("contractor-fields").classList.toggle("hidden", !isC);
     $("emp-search-more").classList.toggle("hidden", isC);
     currentEmp = null; hide($("emp-box")); hide($("history-card")); hide($("contractor-box")); $("emp-error").textContent = "";
+    showAllergy();
   }
   function confirmContractor() {
     var cf = { first: $("c-first").value.trim(), last: $("c-last").value.trim(), age: $("c-age").value.trim(), company: $("c-company").value.trim() };
@@ -532,11 +542,13 @@
     $("cb-age").textContent = cf.age + " ปี";
     $("cb-company").textContent = cf.company;
     show($("contractor-box"));
+    loadEmpHistory(currentEmp);
+    showAllergy(); loadAllergies();
     toast("ยืนยันข้อมูลผู้รับเหมาแล้ว");
   }
   function clearContractor() {
     $("c-first").value = ""; $("c-last").value = ""; $("c-age").value = ""; $("c-company").value = "";
-    currentEmp = null; hide($("contractor-box")); $("c-first").focus();
+    currentEmp = null; hide($("contractor-box")); hide($("history-card")); showAllergy(); $("c-first").focus();
   }
 
   /* ---------- ค้นหาพนักงาน (ด้วยรหัส) ---------- */
@@ -554,32 +566,102 @@
     $("e-age").textContent = emp.age ? emp.age + " ปี" : "-";
     $("e-dept").textContent = emp.department || "-";
     show($("emp-box"));
-    loadEmpHistory(emp.id);
+    loadEmpHistory(emp);
+    showAllergy(); loadAllergies();
   }
 
   /* ---------- ประวัติรายบุคคล ---------- */
   var empHistCache = {};   // empId -> ประวัติ (ค้นคนเดิมซ้ำ เห็นทันที) — ล้างเมื่อบันทึก/ออกจากระบบ
-  function loadEmpHistory(empId, again) {
+  /* key ประจำตัว: พนักงาน = รหัส, ผู้รับเหมา = ชื่อ + บริษัท (ไม่มีรหัส) */
+  function personKey(emp) {
+    if (emp.id !== CONTRACTOR_ID) return "" + emp.id;
+    return "C:" + norm((emp.firstName || "") + " " + (emp.lastName || "")) + "|" + norm(emp.department);
+  }
+  function loadEmpHistory(emp, again) {
+    var key = personKey(emp), same = function () { return currentEmp && personKey(currentEmp) === key; };
     show($("history-card"));
     var box = $("emp-history");
-    $("history-sub").textContent = "ประวัติการเข้าห้องพยาบาลของพนักงานคนนี้";
-    if (empHistCache[empId]) renderEmpHistory(empHistCache[empId]);   // แสดงของเดิมก่อน
+    $("history-sub").textContent = "ประวัติการเข้าห้องพยาบาลของคนนี้";
+    if (empHistCache[key]) renderEmpHistory(empHistCache[key]);   // แสดงของเดิมก่อน
     else box.innerHTML = '<div class="empty">กำลังโหลด…</div>';
     var p = USE_API
-      ? apiGet("history", { empId: empId }).then(function (res) {
+      ? apiGet("history", { empId: emp.id, name: (emp.firstName || "") + " " + (emp.lastName || ""), company: emp.id === CONTRACTOR_ID ? emp.department : "" }).then(function (res) {
           if (res && res.stale && !again) setTimeout(function () {
-            if (currentEmp && currentEmp.id === empId) loadEmpHistory(empId, true);
+            if (same()) loadEmpHistory(emp, true);
           }, RECHECK_MS);
           return (res && res.records) || [];
         })
-      : Promise.resolve(loadRecords().filter(function (r) { return r.empId === empId; }));
+      : Promise.resolve(loadRecords().filter(function (r) {
+          return r.empId === emp.id && (emp.id !== CONTRACTOR_ID || personKey({ id: r.empId, firstName: r.empName, department: r.department }) === key);
+        }));
     p.then(function (list) {
-      empHistCache[empId] = list;
-      if (currentEmp && currentEmp.id === empId) renderEmpHistory(list);   // กันแสดงผิดคนถ้าเปลี่ยนคนระหว่างรอ
+      empHistCache[key] = list;
+      if (same()) renderEmpHistory(list);   // กันแสดงผิดคนถ้าเปลี่ยนคนระหว่างรอ
     }).catch(function () {
-      if (!empHistCache[empId]) box.innerHTML = '<div class="empty">โหลดประวัติไม่สำเร็จ</div>';
+      if (!empHistCache[key] && same()) box.innerHTML = '<div class="empty">โหลดประวัติไม่สำเร็จ</div>';
     });
   }
+  /* ---------- แพ้ยา ----------
+     มีแถวแต่ไม่มียา/รายละเอียด = ถามแล้วไม่แพ้, ไม่มีแถว = ยังไม่เคยถาม */
+  var allergies = {}, allergyReady = false;    // key -> { meds, note }
+  function loadAllergies() {
+    if (!USE_API) return Promise.resolve();
+    return apiGet("allergies").then(function (res) {
+      if (!res || !res.ok) throw new Error("allergies");
+      allergyReady = true; allergies = {}; res.allergies.forEach(function (a) { allergies[a.key] = a; });
+      showAllergy();
+    }).catch(function () { /* โหลดไม่ได้ = คงของเดิม (ถ้าไม่เคยได้เลย แถบจะเตือนให้ถามเอง) */ });
+  }
+  function currentAllergy() { return currentEmp ? allergies[personKey(currentEmp)] || null : null; }
+  function hasAllergy(a) { return !!a && (a.meds.length > 0 || !!a.note); }
+  function allergyText(a) { return [a.meds.join(", "), a.note].filter(Boolean).join(" · "); }
+  function showAllergy() {
+    var box = $("allergy-box"), a = currentAllergy();
+    if (!currentEmp || !USE_API) { hide(box); refreshMedHints(); return; }
+    box.className = "allergy-box " + (hasAllergy(a) ? "has" : a ? "none" : "unknown");
+    $("allergy-text").innerHTML = hasAllergy(a) ? "<b>แพ้ยา:</b> " + esc(allergyText(a)) : a ? "ไม่แพ้ยา (สอบถามแล้ว)"
+      : allergyReady ? "ยังไม่มีข้อมูลแพ้ยา — ควรสอบถาม" : "กำลังโหลดข้อมูลแพ้ยา… สอบถามคนไข้ก่อนจ่าย";
+    $("allergy-edit").disabled = !allergyReady;
+    $("allergy-edit").textContent = a ? "แก้ไข" : "บันทึก";
+    refreshMedHints();
+  }
+  function refreshMedHints() {
+    var l = $("med-list").querySelectorAll(".med-line");
+    for (var i = 0; i < l.length; i++) updateMedLine(l[i]);
+  }
+  function openAllergy() {
+    if (!currentEmp) return;
+    var a = currentAllergy() || { meds: [], note: "" };
+    $("al-who").textContent = ((currentEmp.firstName || "") + " " + (currentEmp.lastName || "")).trim();
+    var names = DB.medicines.map(function (m) { return m.name; });
+    a.meds.forEach(function (n) { if (names.indexOf(n) < 0) names.push(n); });   // ยาที่ถูกลบจากรายการแล้ว
+    $("al-meds").innerHTML = pickList(names, a.meds);
+    $("al-note").value = a.note || ""; $("al-err").textContent = "";
+    show($("allergy-modal"));
+  }
+  function saveAllergy(none) {
+    if (!currentEmp) return;
+    var key = personKey(currentEmp), name = $("al-who").textContent;
+    var meds = none ? [] : pickedOf($("al-meds")), note = none ? "" : $("al-note").value.trim();
+    if (!none && !meds.length && !note) { $("al-err").textContent = "เลือกยาที่แพ้ หรือกด “ไม่แพ้ยา”"; return; }
+    if (none && hasAllergy(allergies[key]) && !window.confirm("เดิมบันทึกว่าแพ้: " + allergyText(allergies[key]) + "\nเปลี่ยนเป็นไม่แพ้ยา?")) return;
+    var btns = [$("al-save"), $("al-none")]; btns.forEach(function (b) { b.disabled = true; });
+    $("al-err").textContent = "กำลังบันทึก…";
+    apiPost("setAllergy", { key: key, name: name, meds: meds, note: note }).then(function (res) {
+      if (!res || !res.ok) throw new Error((res && res.error) || "บันทึกไม่สำเร็จ");
+      allergies[key] = { key: key, meds: meds, note: note };
+      hide($("allergy-modal")); showAllergy(); toast("บันทึกข้อมูลแพ้ยาแล้ว");
+    }).catch(function (e) { $("al-err").textContent = e.message; })
+      .then(function () { btns.forEach(function (b) { b.disabled = false; }); });
+  }
+  /* รายการติ๊กเลือกหลายอัน (ใช้ร่วม: ยาที่แพ้ / อาการที่ใช้ได้) */
+  function pickList(names, picked) {
+    return names.map(function (n) {
+      return '<label class="pick"><input type="checkbox" value="' + esc(n) + '"' + (picked.indexOf(n) >= 0 ? " checked" : "") + "><span>" + esc(n) + "</span></label>";
+    }).join("");
+  }
+  function pickedOf(box) { return Array.prototype.map.call(box.querySelectorAll("input:checked"), function (x) { return x.value; }); }
+
   function renderEmpHistory(list) {
     var box = $("emp-history");
     $("history-sub").textContent = "เข้าใช้บริการทั้งหมด " + list.length + " ครั้ง";
@@ -599,7 +681,7 @@
     var emp = findEmpById(q);
     if (!emp) {
       err.textContent = "❌ ไม่พบพนักงานรหัส “" + q + "” กรุณาตรวจสอบรหัสให้ถูกต้อง";
-      hide($("emp-box")); currentEmp = null;
+      hide($("emp-box")); currentEmp = null; showAllergy();
       toast("ไม่พบพนักงานรหัส " + q);
       $("emp-search").focus(); $("emp-search").select();
       hide($("history-card"));
@@ -747,6 +829,12 @@
     }
     var med = DB.medicines[+idx];
     unitEl.textContent = med.unit; qtyEl.disabled = false; qtyEl.placeholder = "จำนวน";
+    var al = currentAllergy();
+    if (al && al.meds.indexOf(med.name) >= 0) {
+      hint.className = "med-hint danger";
+      hint.innerHTML = ic("warn") + "คนนี้แพ้ยานี้ — ห้ามจ่าย";
+      updateAddBtn(); return;
+    }
     var avail = stockQtyOf(med.name);
     if (avail !== null && avail <= 0) {   // หมดสต๊อก
       hint.className = "med-hint warn";
@@ -815,6 +903,14 @@
     var noQty = meds.filter(function (m) { return !m.none && !m.qty; });
     if (noQty.length) { toast("กรุณากรอกจำนวนยาให้ครบทุกรายการ"); return; }
 
+    // แพ้ยา → บล็อกเด็ดขาด
+    var al = currentAllergy(), clash = al ? meds.filter(function (m) { return !m.none && al.meds.indexOf(m.name) >= 0; }) : [];
+    if (clash.length) {
+      showAlert("หยุด! คนนี้แพ้ยาที่เลือก", "• " + clash.map(function (m) { return m.name; }).join("\n• ") + (al.note ? "\n\nรายละเอียด: " + al.note : "") +
+        "\n\nกรุณาเลือกยาตัวอื่น หรือถ้าข้อมูลแพ้ยาไม่ถูกต้อง ให้กด “แก้ไข” ที่แถบแพ้ยาก่อน");
+      return;
+    }
+
     // ยาหมด/ไม่พอ → บล็อก + popup
     if (USE_API) {
       var problems = [];
@@ -863,7 +959,7 @@
       if (!rec.datetime) rec.datetime = new Date().toISOString();
       lastSlip = { rec: rec, code: res.code };
       rememberVisitor(rec);                                     // รอบหน้าพิมพ์แล้วขึ้นชื่อให้เลือก
-      if (rec.empId) delete empHistCache[rec.empId];            // ประวัติคนนี้เปลี่ยนแล้ว
+      empHistCache = {};            // ประวัติคนนี้เปลี่ยนแล้ว
       adminData.loaded = false;                                 // แอดมินเปิดครั้งหน้าดึงใหม่
       showCodeModal(res); refreshLog(); loadStockShared();
     }).catch(function (err) {
@@ -907,7 +1003,7 @@
   function resetForm() {
     currentEmp = null;
     $("emp-search").value = ""; $("emp-error").textContent = ""; hide($("emp-box"));
-    hide($("history-card"));
+    hide($("history-card")); hide($("allergy-box"));
     $("c-first").value = ""; $("c-last").value = ""; $("c-age").value = ""; $("c-company").value = "";
     setEmpMode("emp");
     setSymptomMode("illness");
@@ -1160,14 +1256,14 @@
     var today = recs.filter(function (r) { return r.datetime && sameDay(r.datetime, now); }).length;
     var month = recs.filter(function (r) { var x = new Date(r.datetime); return x.getFullYear() === now.getFullYear() && x.getMonth() === now.getMonth(); }).length;
     var uniq = {}; recs.forEach(function (r) { if (r.empId) uniq[r.empId] = 1; });
-    var low = adminData.stock.filter(function (s) { return s.qty <= 5; }).length;
+    var low = adminData.stock.filter(isLow).length;
     var kpis = [
       { label: "บันทึกทั้งหมด", unit: "รายการ", value: recs.length, ic: ic("clip"), c: "teal" },
       { label: "วันนี้", unit: "รายการ", value: today, ic: ic("calday"), c: "blue" },
       { label: "เดือนนี้", unit: "รายการ", value: month, ic: ic("cal"), c: "green" },
       { label: "พนักงานที่ใช้บริการ", unit: "คน", value: Object.keys(uniq).length, ic: ic("users"), c: "purple" },
       { label: "อุบัติเหตุ", unit: "ครั้ง · เดือนนี้", value: recs.filter(function (r) { var x = new Date(r.datetime); return isAccidentRec(r) && x.getFullYear() === now.getFullYear() && x.getMonth() === now.getMonth(); }).length, ic: ic("bandage"), c: "red" },
-      { label: "ยาใกล้หมด (≤5)", unit: "รายการ", value: low, ic: ic("warn"), c: "amber" }
+      { label: "ยาใกล้หมด", unit: "รายการ", value: low, ic: ic("warn"), c: "amber" }
     ];
     $("kpi-row").innerHTML = kpis.map(function (k) {
       return '<div class="kpi kpi-' + k.c + '"><div class="kpi-ic">' + k.ic + '</div><div class="kpi-body"><b>' + k.value + '</b><small>' + esc(k.label) + '</small><span class="kpi-unit">' + esc(k.unit) + '</span></div></div>';
@@ -1276,7 +1372,7 @@
     for (var i = period - 1; i >= 0; i--) days.push(new Date(now.getFullYear(), now.getMonth(), now.getDate() - i));
     var daily = days.map(function (d) {
       var c = recs.filter(function (r) { return r.datetime && sameDay(r.datetime, d); }).length;
-      return { label: (d.getMonth() + 1) + "/" + d.getDate(), value: c };
+      return { label: d.getDate() + "/" + (d.getMonth() + 1), value: c };
     });
     var periodTotal = daily.reduce(function (a, x) { return a + x.value; }, 0);
     var busiest = daily.reduce(function (m, x) { return x.value > m.value ? x : m; }, { value: -1, label: "-" });
@@ -1318,7 +1414,7 @@
     $("an-acc-dept").innerHTML = rankBars(toItems(grpCount(accRecs, function (r) { return r.department; })), 8);
     $("an-nurse").innerHTML = rankBars(toItems(grpCount(recs, function (r) { return r.nurseName; })), 8);
   }
-  function stockClass(q) { return q <= 5 ? "st-low" : (q <= 10 ? "st-mid" : "st-ok"); }
+  function stockClass(s) { return isLow(s) ? "st-low" : (s.qty <= medMin(s.name) * 2 ? "st-mid" : "st-ok"); }
   function fmtDay(iso) {
     if (!iso) return "-";
     var d = new Date(iso); if (isNaN(d.getTime())) return "-";
@@ -1347,7 +1443,7 @@
       if (noD(s.name) && !DB.medicines.some(function (m) { return m.name === s.name; })) meds.push({ name: s.name, unit: s.unit, qty: s.qty, lots: s.lots || [] });
     });
 
-    var low = meds.filter(function (m) { return m.qty <= 5; }).sort(function (a, b) { return a.qty - b.qty; });
+    var low = meds.filter(isLow).sort(function (a, b) { return a.qty - b.qty; });
     // เตือนหมดอายุ: ไล่ทุกล็อตของทุกยา
     var lotAlerts = [];
     meds.forEach(function (s) {
@@ -1357,7 +1453,7 @@
 
     $("stock-kpi").innerHTML =
       '<div class="kpi kpi-teal"><div class="kpi-ic">' + ic("box") + '</div><div class="kpi-body"><b>' + meds.length + '</b><small>รายการยาทั้งหมด</small></div></div>' +
-      '<div class="kpi kpi-amber"><div class="kpi-ic">' + ic("warn") + '</div><div class="kpi-body"><b>' + low.length + '</b><small>ใกล้หมด/หมด (≤5)</small></div></div>' +
+      '<div class="kpi kpi-amber"><div class="kpi-ic">' + ic("warn") + '</div><div class="kpi-body"><b>' + low.length + '</b><small>ใกล้หมด/หมด</small></div></div>' +
       '<div class="kpi kpi-red"><div class="kpi-ic">' + ic("clock") + '</div><div class="kpi-body"><b>' + lotAlerts.length + '</b><small>ล็อตใกล้หมดอายุ/หมดอายุ</small></div></div>';
 
     $("stock-low").innerHTML = low.length
@@ -1385,13 +1481,14 @@
           }).join('')
         : "<span class='exp-none'>—</span>";
       return "<tr><td>" + esc(s.name) + "</td><td>" + esc(s.unit) + "</td>" +
-        "<td><span class='stock-badge " + stockClass(s.qty) + "'>" + s.qty + "</span></td>" +
+        "<td><span class='stock-badge " + stockClass(s) + "'>" + s.qty + "</span></td>" +
         "<td class='lots-cell'>" + lotsCell + "</td>" +
         "<td><div class='stock-add'><input type='number' min='1' class='inp stock-in' placeholder='จำนวน'>" +
         "<input type='date' class='inp stock-exp-in' title='วันหมดอายุ (ถ้ามี)'>" +
         "<button class='btn-add-stock' data-name='" + esc(s.name) + "' data-unit='" + esc(s.unit) + "'>+ รับเข้า</button></div></td>" +
         "<td><div class='stock-manage'>" +
         "<button class='btn-mini btn-adjust' data-name='" + esc(s.name) + "' data-unit='" + esc(s.unit) + "' data-qty='" + s.qty + "' title='แก้คงเหลือให้ตรงกับที่นับจริง'>" + ic("edit") + "ปรับยอด</button>" +
+        (medByName(s.name) ? "<button class='btn-mini btn-setmed' data-name='" + esc(s.name) + "' title='เกณฑ์เตือนใกล้หมด และอาการที่ใช้ได้'>" + ic("gear") + "ตั้งค่า</button>" : "") +
         "<button class='btn-mini btn-delmed' data-name='" + esc(s.name) + "' title='ลบยาออกจากรายการ (ต้องใช้ PIN)'>" + ic("trash") + "ลบยา</button>" +
         "</div></td></tr>";
     }).join('') || '<tr><td colspan="6" class="empty">ไม่มีรายการยา</td></tr>';
@@ -1454,16 +1551,38 @@
       })
       .catch(function (e) { btn.disabled = false; $("adj-err").textContent = "บันทึกไม่สำเร็จ: " + e.message; });
   }
-  function openMedAdd() {
-    $("m-name").value = ""; $("m-unit").value = ""; $("m-treats").value = ""; $("m-err").textContent = "";
-    show($("med-modal")); setTimeout(function () { $("m-name").focus(); }, 50);
+  var editingMed = null;
+  function openMedForm(m) {          // m = null → เพิ่มยาใหม่
+    editingMed = m ? m.name : null;
+    $("med-modal-title").textContent = m ? "ตั้งค่ายา" : "เพิ่มยาใหม่";
+    $("m-name").value = m ? m.name : ""; $("m-unit").value = m ? m.unit : ""; $("m-treats").value = m ? m.treats || "" : "";
+    $("m-name").readOnly = $("m-unit").readOnly = !!m;     // ผูกกับล็อตและประวัติ เปลี่ยนไม่ได้
+    $("m-min").value = m && typeof m.min === "number" ? m.min : "";
+    var picked = (m && m.symptoms) || [], names = DB.symptoms.filter(function (s) { return !isOther(s); });
+    picked.forEach(function (s) { if (names.indexOf(s) < 0) names.push(s); });
+    $("m-symptoms").innerHTML = pickList(names, picked);
+    $("m-err").textContent = "";
+    show($("med-modal")); setTimeout(function () { $(m ? "m-min" : "m-name").focus(); }, 50);
+  }
+  function openMedAdd() { openMedForm(null); }
+  function medSettings() { return { min: $("m-min").value.trim(), symptoms: pickedOf($("m-symptoms")) }; }
+  function saveMed() {
+    if (!editingMed) { saveMedAdd(); return; }
+    var s = medSettings(), btn = $("m-save");
+    btn.disabled = true; $("m-err").textContent = "กำลังบันทึก…";
+    apiPost("updateMedicine", { name: editingMed, treats: $("m-treats").value.trim(), min: s.min, symptoms: s.symptoms }).then(function (res) {
+      if (!res || !res.ok) throw new Error((res && res.error) || "บันทึกไม่สำเร็จ");
+      hide($("med-modal")); toast("บันทึกการตั้งค่า " + editingMed + " แล้ว");
+      return refreshBootFresh().then(renderCurrentAdmin);
+    }).catch(function (e) { $("m-err").textContent = e.message; }).then(function () { btn.disabled = false; });
   }
   function saveMedAdd() {
     var name = $("m-name").value.trim(), unit = $("m-unit").value.trim(), treats = $("m-treats").value.trim();
     if (!name || !unit) { $("m-err").textContent = "กรอกชื่อยาและหน่วยให้ครบ"; return; }
+    var set = medSettings();
     hide($("med-modal"));
     showPin("เพิ่มยาใหม่", "ยืนยันการเพิ่ม “" + name + "” ด้วย PIN ผู้ดูแลระบบ", function (pin) {
-      return apiPost("addMedicine", { name: name, unit: unit, treats: treats, adminPin: pin }).then(function (res) {
+      return apiPost("addMedicine", { name: name, unit: unit, treats: treats, min: set.min, symptoms: set.symptoms, adminPin: pin }).then(function (res) {
         if (!res || !res.ok) throw new Error((res && res.error) || "เพิ่มไม่สำเร็จ");
         toast("✅ เพิ่มยา “" + name + "” แล้ว");
         return refreshBootFresh().then(function () { adminLoad(true); });
@@ -1507,8 +1626,10 @@
       .catch(function (e) { btn.disabled = false; $("pin-err").textContent = e.message || "PIN ไม่ถูกต้อง"; $("pin-input").select(); });
   }
   function askDeleteRecord(code) {
-    showPin("ลบรายการ " + code, "กรอก PIN ผู้ดูแลระบบเพื่อยืนยันการลบรายการนี้", function (pin) {
-      return storeDeleteRecord(code, pin).then(function () { toast("ลบรายการ " + code + " แล้ว"); adminLoad(true); });
+    showPin("ลบรายการ " + code, "ยาที่จ่ายไปจะถูกคืนเข้าสต๊อก — กรอก PIN ผู้ดูแลระบบเพื่อยืนยัน", function (pin) {
+      return storeDeleteRecord(code, pin).then(function (res) {
+        toast("ลบรายการ " + code + " แล้ว" + (res && res.returned && res.returned.length ? " · คืนสต๊อก " + res.returned.join(", ") : "")); adminLoad(true);
+      });
     });
   }
   /* แก้ไขรายการ (#5) */
@@ -1754,7 +1875,7 @@
     $("c-confirm").addEventListener("click", confirmContractor);
     $("c-clear").addEventListener("click", clearContractor);
     ["c-first", "c-last", "c-age", "c-company"].forEach(function (id) {
-      $(id).addEventListener("input", function () { if (empMode === "contractor" && currentEmp) { currentEmp = null; hide($("contractor-box")); } });
+      $(id).addEventListener("input", function () { if (empMode === "contractor" && currentEmp) { currentEmp = null; hide($("contractor-box")); hide($("history-card")); showAllergy(); } });
     });
     setupSuggest();   // ต้องมาก่อน listener ด้านล่าง — Enter บนรายชื่อ = เลือกคนนั้น
     $("emp-search").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); selectEmployee(); } });
@@ -1805,10 +1926,15 @@
     $("stock-body").addEventListener("click", function (e) {
       var b = e.target.closest(".btn-add-stock"); if (b) { addStockFromBtn(b); return; }
       var a = e.target.closest(".btn-adjust"); if (a) { openAdjust(a); return; }
+      var st = e.target.closest(".btn-setmed"); if (st) { openMedForm(medByName(st.getAttribute("data-name"))); return; }
       var d = e.target.closest(".btn-delmed"); if (d) deleteMed(d);
     });
     $("med-add").addEventListener("click", openMedAdd);
-    $("m-save").addEventListener("click", saveMedAdd);
+    $("m-save").addEventListener("click", saveMed);
+    $("allergy-edit").addEventListener("click", openAllergy);
+    $("al-save").addEventListener("click", function () { saveAllergy(false); });
+    $("al-none").addEventListener("click", function () { saveAllergy(true); });
+    $("al-cancel").addEventListener("click", function () { hide($("allergy-modal")); });
     $("m-cancel").addEventListener("click", function () { hide($("med-modal")); });
     $("adj-save").addEventListener("click", saveAdjust);
     $("adj-cancel").addEventListener("click", function () { hide($("adjust-modal")); });

@@ -40,7 +40,8 @@ var AUTH_CACHE_KEY = 'auth_v1';
 var CUR = null;                            // ผู้ใช้ของคำขอนี้ { badge, name, role, code, admin }
 
 /* พยาบาลทำได้เท่านี้ — นอกเหนือจากนี้ต้องเป็นผู้ดูแลระบบ */
-var NURSE_ACTIONS = { whoami: 1, bootstrap: 1, records: 1, history: 1, stock: 1, addRecord: 1, changePin: 1 };
+var NURSE_ACTIONS = { whoami: 1, bootstrap: 1, records: 1, history: 1, stock: 1, allergies: 1,
+  addRecord: 1, setAllergy: 1, changePin: 1 };
 
 function sessionSecret() {
   var props = PropertiesService.getScriptProperties(), k = props.getProperty('SESSION_SECRET');
@@ -146,9 +147,10 @@ function doGet(e) {
 function readAction(a, p) {
   if (a === 'whoami')    return { ok: true, user: publicUser(CUR), admin: CUR.admin, exp: CUR.exp };
   if (a === 'records')   return { ok: true, records: recordsCached(p.fresh) };
-  if (a === 'history')   return { ok: true, records: historyCached(p.empId) };
+  if (a === 'history')   return { ok: true, records: historyCached(p.empId, p.name, p.company) };
   if (a === 'stock')     return { ok: true, stock: stockCached(p.fresh) };
   if (a === 'movements') return { ok: true, movements: movementsCached(p.fresh) };
+  if (a === 'allergies') return { ok: true, allergies: getAllergies() };
   if (a === 'users')     return { ok: true, users: parseUsers().map(publicUser) };   // ไม่ส่ง PIN ออกไปเด็ดขาด
   if (a === 'bootstrap') {
     var b = bootstrapCached(p.fresh);
@@ -165,7 +167,7 @@ function cacheImpact(action) {
   return {
     addRecord:      [R, K, M],   // บันทึก + ตัดสต๊อก
     updateRecord:   [R, K, M],   // อาจแก้ยา → กระทบสต๊อก
-    deleteRecord:   [R],
+    deleteRecord:   [R, K, M],   // คืนยาเข้าสต๊อก
     clearRecords:   [R],
     addStock:       [K, M],
     adjustStock:    [K, M],
@@ -193,7 +195,9 @@ function doPost(e) {
     else if (a === 'addStock')       res = addStock(p);
     else if (a === 'adjustStock')    res = adjustStock(p);
     else if (a === 'addMedicine')    res = addMedicine(p);
+    else if (a === 'updateMedicine') res = updateMedicine(p);
     else if (a === 'deleteMedicine') res = deleteMedicine(p);
+    else if (a === 'setAllergy')     res = setAllergy(p);
     else if (a === 'clearStock')     res = clearStock(p);
     else if (a === 'clearMovements') res = clearMovements(p);
     else if (a === 'deleteRecord')   res = deleteRecord(p);
@@ -302,11 +306,19 @@ function recordsCached(fresh) {
   cachePutGz(REC_CACHE_KEY, data);
   return data;
 }
-function historyCached(empId) {
+/* ผู้รับเหมาไม่มีรหัส (ทุกคนใช้คำว่า "รับเหมา") จึงแยกคนด้วยชื่อ + บริษัท */
+var CONTRACTOR_ID = 'รับเหมา';
+function historyCached(empId, name, company) {
   var id = S(empId);
   if (!id) return [];
-  var all = recordsCached(), out = [];
-  for (var i = 0; i < all.length; i++) if (S(all[i].empId) === id) out.push(all[i]);
+  var all = recordsCached(), out = [], con = id === CONTRACTOR_ID, n = normId(name), c = normId(company);
+  if (con && !n) return [];
+  for (var i = 0; i < all.length; i++) {
+    var r = all[i];
+    if (S(r.empId) !== id) continue;
+    if (con && (normId(r.empName) !== n || normId(r.department) !== c)) continue;
+    out.push(r);
+  }
   return out;
 }
 function stockCached(fresh) {
@@ -396,11 +408,20 @@ function fmtBirth(b) {
 
 function isNoDispense(name) { return /ไม่จ่าย|ไม่ได้จ่าย/.test(name || ''); }
 
+/* คอลัมน์เสริมของแท็บ "ประเภทยา" — หาจากชื่อหัวตาราง ย้ายตำแหน่งในชีตได้ */
+var MED_MIN_HEAD = 'เตือนเมื่อเหลือ', MED_SYM_HEAD = 'อาการที่ใช้ได้';
+function headCol(v, head) {
+  for (var c = 0; v.length && c < v[0].length; c++) if (S(v[0][c]) === head) return c;
+  return -1;
+}
 function parseMedicines() {
-  var v = values('ประเภทยา'), out = [];
+  var v = values('ประเภทยา'), out = [], cm = headCol(v, MED_MIN_HEAD), cs = headCol(v, MED_SYM_HEAD);
   for (var i = 1; i < v.length; i++) {
     var name = S(v[i][0]); if (!name || isNoDispense(name)) continue;
-    out.push({ name: name, unit: S(v[i][1]), treats: S(v[i][2]) });
+    var m = { name: name, unit: S(v[i][1]), treats: S(v[i][2]) };
+    if (cm >= 0 && S(v[i][cm]) !== '' && !isNaN(Number(v[i][cm]))) m.min = Number(v[i][cm]);
+    if (cs >= 0 && S(v[i][cs])) m.symptoms = S(v[i][cs]).split('|').map(S).filter(String);
+    out.push(m);
   }
   return out;
 }
@@ -637,8 +658,78 @@ function addMedicine(p) {
     var v = sh.getDataRange().getValues();
     for (var i = 1; i < v.length; i++) if (S(v[i][0]) === name) return { ok: false, error: 'มียา “' + name + '” อยู่แล้ว' };
     sh.appendRow([name, unit, treats]);
+    saveMedSettings(sh, name, p);
     logAudit('เพิ่มรายการยา', name + ' (' + unit + ')', p.adminPin);
     clearBootCache();
+    return { ok: true };
+  } finally { lock.releaseLock(); }
+}
+
+/* เขียนเกณฑ์เตือน/อาการที่ใช้ได้ของยา (สร้างหัวคอลัมน์ให้ถ้ายังไม่มี) */
+function saveMedSettings(sh, name, p) {
+  var v = sh.getDataRange().getValues(), width = Math.max(v[0].length, 3), row = -1;   // ต่อท้ายข้อมูลเดิมเสมอ ไม่ทับคอลัมน์ที่หัวว่าง
+  function col(head) {
+    var c = headCol(v, head);
+    if (c < 0) { c = width++; sh.getRange(1, c + 1).setValue(head); }
+    return c + 1;
+  }
+  for (var i = 1; i < v.length; i++) if (S(v[i][0]) === name) { row = i + 1; break; }
+  if (row < 0) return false;
+  if (p.min !== undefined) {
+    var min = parseInt(p.min, 10);
+    sh.getRange(row, col(MED_MIN_HEAD)).setValue(isNaN(min) || min < 0 ? '' : min);
+  }
+  if (p.symptoms !== undefined) sh.getRange(row, col(MED_SYM_HEAD)).setValue((p.symptoms || []).map(S).filter(String).join(' | '));
+  return true;
+}
+/* แก้การตั้งค่ายา (ชื่อ/หน่วยแก้ไม่ได้ เพราะผูกกับล็อตและประวัติ) */
+function updateMedicine(p) {
+  if (!CUR || !CUR.admin) return { ok: false, error: 'ต้องเป็นผู้ดูแลระบบ' };
+  var name = S(p.name);
+  var lock = LockService.getScriptLock(); lock.waitLock(15000);
+  try {
+    var sh = SS.getSheetByName('ประเภทยา');
+    if (!sh) return { ok: false, error: 'ไม่พบชีต ประเภทยา' };
+    if (!name || !saveMedSettings(sh, name, p)) return { ok: false, error: 'ไม่พบยา “' + name + '” ในรายการ' };
+    if (p.treats !== undefined) {
+      var v = sh.getDataRange().getValues();
+      for (var i = 1; i < v.length; i++) if (S(v[i][0]) === name) sh.getRange(i + 1, 3).setValue(S(p.treats));
+    }
+    logAudit('ตั้งค่ายา', name + ' (เตือนเมื่อเหลือ ' + S(p.min) + ')', '');
+    clearBootCache();
+    return { ok: true };
+  } finally { lock.releaseLock(); }
+}
+
+/* ============================================================
+   แพ้ยา — 1 คน 1 แถว (key = รหัสพนักงาน หรือ "C:ชื่อ|บริษัท" ของผู้รับเหมา)
+   มีแถวแต่ช่องยาว่าง = ถามแล้วไม่แพ้ยา
+   ============================================================ */
+var ALLERGY_SHEET = 'แพ้ยา';
+var ALLERGY_HEADERS = ['รหัส', 'ชื่อ-สกุล', 'ยาที่แพ้', 'รายละเอียด', 'บันทึกเมื่อ', 'โดย'];
+function getAllergies() {
+  var v = values(ALLERGY_SHEET), out = [];
+  for (var i = 1; i < v.length; i++) {
+    var key = S(v[i][0]); if (!key) continue;
+    out.push({ key: key, name: S(v[i][1]), meds: S(v[i][2]) ? S(v[i][2]).split('|').map(S).filter(String) : [],
+      note: S(v[i][3]), at: v[i][4] ? new Date(v[i][4]).toISOString() : '', by: S(v[i][5]) });
+  }
+  return out;
+}
+function setAllergy(p) {
+  var key = S(p.key), name = S(p.name);
+  if (!CUR) return { ok: false, error: 'กรุณาเข้าสู่ระบบใหม่' };
+  if (!key || !name) return { ok: false, error: 'ข้อมูลไม่ครบ' };
+  var meds = (p.meds || []).map(S).filter(String).join(' | '), note = S(p.note).slice(0, 500);
+  var lock = LockService.getScriptLock(); lock.waitLock(15000);
+  try {
+    var sh = SS.getSheetByName(ALLERGY_SHEET);
+    if (!sh) { sh = SS.insertSheet(ALLERGY_SHEET); sh.appendRow(ALLERGY_HEADERS); sh.setFrozenRows(1); }
+    var v = sh.getDataRange().getValues(), row = [key, name, meds, note, new Date(), CUR.name], was = '', at = 0;
+    for (var i = 1; i < v.length; i++) if (S(v[i][0]) === key) { at = i + 1; was = S(v[i][2]) + ' ' + S(v[i][3]); break; }
+    if (at) for (var c = 0; c < row.length; c++) sh.getRange(at, c + 1).setValue(row[c]);
+    else sh.appendRow(row);
+    logAudit('แพ้ยา', name + ' (' + key + '): ' + (S(was) || '-') + ' → ' + (S(meds + ' ' + note) || 'ไม่แพ้ยา'), '');
     return { ok: true };
   } finally { lock.releaseLock(); }
 }
@@ -763,10 +854,30 @@ function deleteRecord(p) {
     if (!sh) return { ok: false, error: 'ไม่มีข้อมูล' };
     var v = sh.getDataRange().getValues();
     for (var i = v.length - 1; i >= 1; i--) {
-      if (S(v[i][0]) === S(p.code)) { sh.deleteRow(i + 1); logAudit('ลบบันทึก', 'โค้ด ' + S(p.code) + ' (' + S(v[i][5]) + ' · ' + S(v[i][13]) + ')', p.pin); return { ok: true, code: S(p.code) }; }
+      if (S(v[i][0]) === S(p.code)) {
+        var code = S(p.code), back = dispensedByCode(code), text = [];
+        sh.deleteRow(i + 1);
+        for (var n in back) { returnStock(n, back[n], 'ลบ ' + code, CUR ? CUR.name : ''); text.push(n + ' x' + back[n]); }
+        logAudit('ลบบันทึก', 'โค้ด ' + code + ' (' + S(v[i][5]) + ' · ' + S(v[i][13]) + ')' + (text.length ? ' คืนสต๊อก: ' + text.join(', ') : ''), p.pin);
+        return { ok: true, code: code, returned: text };
+      }
     }
     return { ok: false, error: 'ไม่พบโค้ด ' + S(p.code) };
   } finally { lock.releaseLock(); }
+}
+/* ยาที่บันทึกนี้ตัดออกจากสต๊อกไปจริง (รวมการแก้ไขภายหลัง) อ่านจากสมุดเคลื่อนไหว
+   ไม่ใช้ข้อความในบันทึก เพราะบันทึกเก่าก่อนเริ่มนับสต๊อกไม่เคยตัด คืนให้จะทำให้ยอดเกิน */
+function dispensedByCode(code) {
+  var v = values(MOVE_SHEET), net = {}, out = {}, lots = {}, l = values(LOTS_SHEET);
+  for (var i = 1; i < l.length; i++) lots[S(l[i][0])] = true;
+  for (var r = 1; r < v.length; r++) {
+    var ref = S(v[r][5]); if (ref !== code && ref !== 'แก้ไข ' + code) continue;
+    var n = S(v[r][1]), q = Number(v[r][3]) || 0;
+    if (S(v[r][2]) === 'จ่ายออก') net[n] = (net[n] || 0) + q;
+    else if (S(v[r][2]) === 'คืนสต๊อก') net[n] = (net[n] || 0) - q;
+  }
+  for (var k in net) if (net[k] > 0 && lots[k]) out[k] = net[k];
+  return out;
 }
 function clearRecords(p) {
   if (!isAdminPin(p.pin)) return { ok: false, error: 'PIN ไม่ถูกต้อง' };
