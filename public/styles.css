@@ -824,10 +824,21 @@ table.log th{background:#eaf2fc}
 .ic{width:1.15em;height:1.15em;flex:0 0 auto;vertical-align:-.22em;margin-right:.35em;fill:none;stroke:currentColor;
   stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .h-ic .ic,.kpi-ic .ic,.avatar-gear .ic,.btn-edit-row .ic,.btn-del-row .ic,.cluster-ic .ic{margin:0;vertical-align:middle}
-.h-ic .ic{width:20px;height:20px}
-.kpi-ic .ic{width:26px;height:26px}
 .avatar .avatar-gear .ic{width:12px;height:12px}
 .btn-edit-row .ic,.btn-del-row .ic{width:17px;height:17px}
+
+/* ---- ภาพประกอบ (Health Icons, CC0) ---- */
+.login-art{position:absolute;left:0;right:0;bottom:7%;height:52%;pointer-events:none;
+  background:url("art-hospital.svg") 2.5% bottom/25% no-repeat,url("art-staff.svg") 97.5% bottom/25% no-repeat}
+.dash-greeting{background:url("art-scene.svg") 46% bottom/auto 76px no-repeat;min-height:76px}
+.col-left:has(.history-card.hidden)::after{content:"";height:150px;margin-top:6px;background:url("art-scene.svg") center bottom/contain no-repeat;opacity:.75}
+@media (max-width:1150px){.dash-greeting{background:none}}
+@media (max-width:640px){.login-art{display:none}.col-left:has(.history-card.hidden)::after{display:none}}
+.tab .ic{width:22px;height:22px;margin:0}
+.emode-btn .ic,.smode-btn .ic{width:21px!important;height:21px!important;flex-basis:21px!important;margin:0}
+.chk-line .ic{width:24px!important;height:24px!important;flex-basis:24px!important;margin:0}
+.h-ic .ic{width:23px;height:23px}
+.kpi-ic .ic{width:32px;height:32px}
 
 /* หน้าอื่นนอกจากหน้าบันทึก (รวมแอดมิน): หัวการ์ดแบบป้ายแผนก */
 .card{--cp:18px}
