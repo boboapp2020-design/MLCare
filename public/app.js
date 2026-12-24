@@ -54,8 +54,11 @@
     var u = API + (API.indexOf("?") < 0 ? "?" : "&") + "action=" + encodeURIComponent(action);
     if (params) for (var k in params) if (params.hasOwnProperty(k)) u += "&" + k + "=" + encodeURIComponent(params[k]);
     if (TOKEN) u += "&token=" + encodeURIComponent(TOKEN);
-    return fetch(u, { method: "GET" }).then(function (r) { return r.json(); });
+    return fetch(u, { method: "GET" }).then(function (r) { return r.json(); })
+      .then(function (res) { if (res && res.stale) staleSeen = true; return res; });
   }
+  var staleSeen = false;            // ตัวคั่นตอบของเก่ามาก่อน และกำลังดึงของใหม่อยู่
+  var RECHECK_MS = 7000;
   function apiPost(action, payload) {
     var body = { action: action, payload: payload };
     if (TOKEN) body.token = TOKEN;
@@ -480,14 +483,19 @@
 
   /* ---------- ประวัติรายบุคคล ---------- */
   var empHistCache = {};   // empId -> ประวัติ (ค้นคนเดิมซ้ำ เห็นทันที) — ล้างเมื่อบันทึก/ออกจากระบบ
-  function loadEmpHistory(empId) {
+  function loadEmpHistory(empId, again) {
     show($("history-card"));
     var box = $("emp-history");
     $("history-sub").textContent = "ประวัติการเข้าห้องพยาบาลของพนักงานคนนี้";
     if (empHistCache[empId]) renderEmpHistory(empHistCache[empId]);   // แสดงของเดิมก่อน
     else box.innerHTML = '<div class="empty">กำลังโหลด…</div>';
     var p = USE_API
-      ? apiGet("history", { empId: empId }).then(function (res) { return (res && res.records) || []; })
+      ? apiGet("history", { empId: empId }).then(function (res) {
+          if (res && res.stale && !again) setTimeout(function () {
+            if (currentEmp && currentEmp.id === empId) loadEmpHistory(empId, true);
+          }, RECHECK_MS);
+          return (res && res.records) || [];
+        })
       : Promise.resolve(loadRecords().filter(function (r) { return r.empId === empId; }));
     p.then(function (list) {
       empHistCache[empId] = list;
@@ -987,6 +995,7 @@
   var adminData = { records: [], stock: [], movements: [], loaded: false };
   function isAdminRole(role) { return /admin/i.test(role || ""); }
 
+  var adminRecheck = 0;
   function adminLoad(force) {
     if (adminData.loaded && !force) { renderCurrentAdmin(); return; }
     /* เปิดครั้งแรก: แสดงข้อมูลชุดล่าสุดที่เคยโหลดทันที ไม่ต้องรอเน็ต
@@ -1000,6 +1009,7 @@
         }
       } catch (e) {}
     }
+    staleSeen = false; clearTimeout(adminRecheck);
     var recP = storeListRecords();
     var stkP = USE_API ? apiGet("stock").then(function (r) { return (r && r.stock) || []; }) : Promise.resolve([]);
     var movP = USE_API ? apiGet("movements").then(function (r) { return (r && r.movements) || []; }) : Promise.resolve([]);
@@ -1009,6 +1019,10 @@
       if (USE_API) try {
         localStorage.setItem(LS_ADMIN, JSON.stringify({ records: adminData.records, stock: adminData.stock, movements: adminData.movements }));
       } catch (e) {}
+      if (staleSeen && force !== "recheck") adminRecheck = setTimeout(function () {
+        var f = document.activeElement;                       // กำลังกรอกอยู่ → ไม่วาดหน้าทับ
+        if (currentNurse && !(f && f.closest("#tab-stock") && f.tagName === "INPUT")) adminLoad("recheck");
+      }, RECHECK_MS);
     }).catch(function (e) { toast("โหลดข้อมูลแอดมินไม่สำเร็จ: " + e.message); });
   }
   function renderCurrentAdmin() {

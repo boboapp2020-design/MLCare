@@ -14,7 +14,13 @@
      โดยใช้ข้อมูลตัวอย่างในเครื่อง (employees.js / data.js)
    ============================================================ */
 
-const API_URL = "https://script.google.com/macros/s/AKfycbzvba8q39yZ4U2-pV8zEk2g0Di3OQk4sNb6bpKIXEFLg40X4imOgHxD3WoBQyAKqtiafQ/exec";
+const SHEET_URL = "https://script.google.com/macros/s/AKfycbzvba8q39yZ4U2-pV8zEk2g0Di3OQk4sNb6bpKIXEFLg40X4imOgHxD3WoBQyAKqtiafQ/exec";
+
+/* บน Vercel อ่าน/เขียนผ่านตัวคั่น (api/data.js) ที่มี cache — เร็วกว่ายิงชีตตรง
+   โฮสต์อื่น (Cloudflare / เปิดไฟล์ในเครื่อง) ไม่มีตัวคั่น จึงต่อชีตตรงเหมือนเดิม
+   * เปลี่ยน URL ชีต ต้องแก้ใน api/data.js ด้วย
+   * ถ้าผูกโดเมนของตัวเองกับ Vercel ให้เพิ่มชื่อโดเมนในเงื่อนไขนี้ */
+const API_URL = /\.vercel\.app$/.test(location.hostname) ? "/api/data" : SHEET_URL;
 
 /* (แนะนำ) รหัสลับกันคนอื่นเรียก API — ตั้งให้ตรงกับ TOKEN ใน Code.gs
    เว้นว่างได้ถ้ายังไม่ต้องการ */

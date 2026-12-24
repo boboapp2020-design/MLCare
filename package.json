@@ -1,0 +1,7 @@
+{
+  "name": "mlcare",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "dependencies": { "@vercel/functions": "^4.0.8" }
+}

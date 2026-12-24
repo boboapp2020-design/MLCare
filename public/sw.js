@@ -1,7 +1,7 @@
 /* MLCare Service Worker — ให้ติดตั้งเป็นแอป + ใช้งานออฟไลน์ได้
    กลยุทธ์: network-first สำหรับไฟล์แอป (โค้ดใหม่ขึ้นเสมอเมื่อออนไลน์),
             fallback เป็น cache เมื่อออฟไลน์. ไม่ยุ่งกับ API (cross-origin). */
-var CACHE = 'mlcare-v1';
+var CACHE = 'mlcare-v2';
 var SHELL = [
   '.', 'index.html', 'styles.css',
   'config.js', 'data.js', 'app.js', 'employees.js',
@@ -33,6 +33,7 @@ self.addEventListener('fetch', function (e) {
   var req = e.request;
   // เฉพาะ GET และ same-origin เท่านั้น — ปล่อย API (Apps Script) ผ่านตรงๆ
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  if (new URL(req.url).pathname.indexOf('/api/') === 0) return;   // ข้อมูลผู้ป่วย — ห้ามเก็บลง cache ของเครื่อง
 
   e.respondWith(
     fetch(req).then(function (res) {

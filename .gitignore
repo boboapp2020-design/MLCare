@@ -6,3 +6,6 @@ employees.js
 
 # ไฟล์ออกแบบ/ชั่วคราว
 re cord Page.png
+
+node_modules/
+.vercel/
