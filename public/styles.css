@@ -839,6 +839,7 @@ table.log th{background:#eaf2fc}
 .pick{display:flex;align-items:center;gap:8px;margin:0;padding:4px 2px;font-weight:500;font-size:14px;cursor:pointer}
 .pick input{width:17px;height:17px;flex:0 0 17px;accent-color:var(--teal-deep)}
 .modal-overlay{overflow:auto}
+#alert-modal{z-index:1000}   /* เตือนซ้อนบนกล่องอื่นได้เสมอ */
 
 /* ---- ภาพประกอบ (Health Icons, CC0) ---- */
 .login-art{position:absolute;left:0;right:0;bottom:7%;height:52%;pointer-events:none;
